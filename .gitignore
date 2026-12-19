@@ -34,3 +34,6 @@ build/
 *.dat
 *.dep
 
+## This fork (.DS_Store and build/ are ignored above)
+# Claude Code per-user settings
+.claude/settings.local.json

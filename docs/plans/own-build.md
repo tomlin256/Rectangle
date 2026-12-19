@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#1](https://github.com/tomlin256/Rectangle/issues/1).
 
-Status: proposed, awaiting approval.
+Status: approved on 2026-12-19 with every decision as written; in progress.
 
 ## Goal
 
@@ -234,3 +234,27 @@ gate, `build` and `install` then pass. Checkpoint commit `feat(tomlin256/Rectang
 ## Outcome
 
 Filled in as the steps land.
+
+### Step 1 (2026-12-19)
+
+- Xcode 27.3 (27C47) from the App Store, at `/Applications/Xcode.app`. Installing it also pointed `xcode-select -p`
+  at it, so the Command Line Tools are no longer the selected developer directory; the tool still sets
+  `DEVELOPER_DIR` for each command, so its builds do not depend on that selection.
+- The gate's `xcodebuild test`, exactly as written under Steps, on upstream's code at 1ddb1db: passed. 836 tests ran
+  (the plan's 837 `func test` count from `grep` includes one that is not a test), 0 failures, 3 skipped by upstream's
+  own `XCTSkip`: two that upstream marks flaky (`ConfigImportTests.testImportClearsInvalidActiveShortcut`,
+  `testImportClearsOmittedActiveShortcut`) and `TodoSideLocalizationTests.testTodoSideTitlesKeepTheirEnglishText`,
+  which needs the test host's first localization to be `en` and this Mac's is `en-GB`. The command-line
+  `SWIFT_ACTIVE_COMPILATION_CONDITIONS` and `CODE_SIGN_IDENTITY` overrides were accepted; no prompt appeared during
+  the run.
+- Time: 9 min 34 s from cold (package resolution and a full Debug build), 7.1 s warm with nothing changed; the tests
+  themselves take 4.7 s.
+- Resolved packages: MASShortcut at 30e95b6 (rxhanson's fork), Sparkle 2.11.0.
+- Warnings from upstream's code: three `UnnecessaryEffectMarker` in `RectangleTests/ShortcutTests.swift`. Left as
+  upstream's.
+- `cd tools && pipenv run python -m unittest discover -s tests`: 6 tests, passed, 0.06 s. `own_build.py check`
+  prints Xcode 27.3.
+- Labels `build`, `upstream` and `app` made; tomlin256/Rectangle#1 carries `build`.
+- Upstream's Build workflow: GitHub lists no workflow and no run for the fork, although the seed push carried
+  `.github/workflows/build.yml`. GitHub does not run a fork's workflows until they are turned on in its Actions tab,
+  so there is nothing to disable, and Decision 6 holds as long as nobody turns them on.

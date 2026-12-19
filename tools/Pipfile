@@ -1,0 +1,9 @@
+# The own build's tool: own_build.py and its tests, on Python 3's standard library alone. No Python version is pinned.
+[[source]]
+url = "https://pypi.org/simple"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+
+[dev-packages]

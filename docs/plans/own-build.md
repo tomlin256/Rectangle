@@ -204,6 +204,8 @@ gate, `build` and `install` then pass. Checkpoint commit `feat(tomlin256/Rectang
 - The test run launches the Debug app, a menu bar app, beside the installed own build. Their settings are separate
   (`.debug` identifier), and Step 1 notes any prompt the run raises.
 - An Apple Development certificate expires after a year; `check` then stops with the identity named, before a build.
+- The Accessibility grant given to the Debug test host makes four upstream tests fail (Step 1's Outcome); the gate
+  runs with the host ungranted.
 
 ### Not doing
 
@@ -258,3 +260,21 @@ Filled in as the steps land.
 - Upstream's Build workflow: GitHub lists no workflow and no run for the fork, although the seed push carried
   `.github/workflows/build.yml`. GitHub does not run a fork's workflows until they are turned on in its Actions tab,
   so there is nothing to disable, and Decision 6 holds as long as nobody turns them on.
+- The gate needs the Debug test host (`com.knollsoft.Rectangle.debug`) to lack the Accessibility grant. With the
+  grant, given by hand during a run, the host starts Rectangle's window management at launch, and four upstream
+  tests fail on every run (`LayoutHelperTests.testWindowAdmissionAndMinimizedPreviewFallback`,
+  `ShortcutRecordingObserverTests.testRecordingAMouseButtonEndsRecording`, and two
+  `WindowActionShortcutViewTests` mouse-button tests). `tccutil reset Accessibility com.knollsoft.Rectangle.debug`
+  removed it and the gate passed again. The grant belongs to the installed Release app only; CLAUDE.md records this
+  in the last step.
+
+### Step 2 (2026-12-19, in progress)
+
+- `build` and `install` written as in the Design, with 19 tool tests. The fake `xcodebuild` lives in a fake
+  `DEVELOPER_DIR`, where `check` and `build` look for it, rather than on `PATH`; `osascript` and `open` are fakes on
+  `PATH`, while `codesign`, `ditto` and `security` are the real ones. The test that `build` passes `OWN_BUILD` to
+  `xcodebuild`, planned for Step 3, landed here with `build`.
+- The real Release build (`-destination 'platform=macOS,arch=arm64'`) takes 34 s from cold. `own_build.py build`
+  with `RECTANGLE_SIGN_IDENTITY=-` signs it ad hoc with hardened runtime and `codesign --verify --deep --strict`
+  passes; the bundle identifier is `com.knollsoft.Rectangle`.
+- Waiting on the Apple Development certificate for the signed install and the grant measurement.

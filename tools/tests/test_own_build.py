@@ -7,11 +7,18 @@
 # full license information.
 # =============================================================================
 
-"""Tests for own_build.py, against real files in temporary directories."""
+"""Tests for own_build.py, against real files in temporary directories.
+
+xcodebuild, osascript and open are fakes that do the observable part of their work and record their
+arguments; codesign, ditto and security are the real ones, and signing uses the ad hoc identity '-'.
+"""
 
 import contextlib
 import io
 import os
+import plistlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,6 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import own_build  # noqa: E402
 
+SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
 
 def write_executable(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -28,62 +37,250 @@ def write_executable(path, text):
     path.chmod(0o755)
 
 
-def make_fake_xcode(dev_dir, version_text="Xcode 99.0\nBuild version 99A1", exit_status=0):
-    """A developer directory whose xcodebuild prints version_text and DEVELOPER_DIR, then exits."""
+def make_app(app, bundle_id=own_build.BUNDLE_ID, marker="new"):
+    """A minimal unsigned app bundle whose executable is a copy of /usr/bin/true."""
+    macos = app / "Contents" / "MacOS"
+    macos.mkdir(parents=True, exist_ok=True)
+    shutil.copy("/usr/bin/true", macos / "Rectangle")
+    with (app / "Contents" / "Info.plist").open("wb") as file:
+        plistlib.dump({"CFBundleIdentifier": bundle_id, "CFBundleExecutable": "Rectangle",
+                       "CFBundlePackageType": "APPL", "CFBundleName": "Rectangle"}, file)
+    resources = app / "Contents" / "Resources"
+    resources.mkdir(exist_ok=True)
+    (resources / "marker.txt").write_text(marker)
+    return app
+
+
+def ad_hoc_sign(app):
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=True, capture_output=True)
+
+
+def make_fake_xcode(dev_dir, log, version_text="Xcode 99.0\nBuild version 99A1", exit_status=0):
+    """A developer directory whose xcodebuild logs its arguments and, for `build`, writes the Release app
+    under -derivedDataPath, as the real one does."""
     write_executable(
         dev_dir / "usr" / "bin" / "xcodebuild",
         "#!/bin/sh\n"
-        f"printf '%s\\n' '{version_text}'\n"
-        'echo "DEVELOPER_DIR=$DEVELOPER_DIR"\n'
-        "echo 'fake failure' >&2\n"
-        f"exit {exit_status}\n")
+        f'for a in "$@"; do printf "%s\\n" "$a"; done >> "{log}"\n'
+        f'echo "--" >> "{log}"\n'
+        f"if [ {exit_status} -ne 0 ]; then echo 'fake failure' >&2; exit {exit_status}; fi\n"
+        'if [ "$1" = "-version" ]; then\n'
+        f"  printf '%s\\n' '{version_text}'\n"
+        '  echo "DEVELOPER_DIR=$DEVELOPER_DIR"\n'
+        "  exit 0\n"
+        "fi\n"
+        'dd=""; prev=""\n'
+        'for a in "$@"; do [ "$prev" = "-derivedDataPath" ] && dd="$a"; prev="$a"; done\n'
+        'app="$dd/Build/Products/Release/Rectangle.app"\n'
+        'mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"\n'
+        'cp /usr/bin/true "$app/Contents/MacOS/Rectangle"\n'
+        'cat > "$app/Contents/Info.plist" <<EOF\n'
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0"><dict>\n'
+        f"<key>CFBundleIdentifier</key><string>{own_build.BUNDLE_ID}</string>\n"
+        "<key>CFBundleExecutable</key><string>Rectangle</string>\n"
+        "<key>CFBundlePackageType</key><string>APPL</string>\n"
+        "</dict></plist>\n"
+        "EOF\n")
 
 
-class CheckTest(unittest.TestCase):
+def make_recorder(bin_dir, name, log):
+    """A fake command on PATH that appends its name and arguments to log, one line a call."""
+    write_executable(bin_dir / name,
+                     "#!/bin/sh\n"
+                     f'printf "{name}" >> "{log}"\n'
+                     f'for a in "$@"; do printf " %s" "$(printf "%s" "$a" | tr "\\n" " ")" >> "{log}"; done\n'
+                     f'echo >> "{log}"\n')
+
+
+class ToolTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
+        self.dev_dir = self.root / "Xcode.app" / "Contents" / "Developer"
+        self.xcode_log = self.root / "xcodebuild.log"
+        self.bin = self.root / "bin"
+        self.commands_log = self.root / "commands.log"
+        make_recorder(self.bin, "osascript", self.commands_log)
+        make_recorder(self.bin, "open", self.commands_log)
 
     def tearDown(self):
+        for path in self.root.rglob("*"):
+            if path.is_dir() and not path.is_symlink():
+                path.chmod(0o755)
         self.tmp.cleanup()
 
+    def environ(self, **extra):
+        env = {"DEVELOPER_DIR": str(self.dev_dir), "PATH": f"{self.bin}:{SYSTEM_PATH}",
+               own_build.SIGN_IDENTITY_VAR: "-"}
+        env.update(extra)
+        return {key: value for key, value in env.items() if value is not None}
+
+    def commands(self):
+        return self.commands_log.read_text().splitlines() if self.commands_log.exists() else []
+
+
+class CheckTest(ToolTestCase):
     def test_check_passes_with_xcode_at_developer_dir(self):
-        dev_dir = self.root / "Xcode.app" / "Contents" / "Developer"
-        make_fake_xcode(dev_dir)
-        text = own_build.check({"DEVELOPER_DIR": str(dev_dir), "PATH": os.environ["PATH"]})
+        make_fake_xcode(self.dev_dir, self.xcode_log)
+        text = own_build.check(self.environ())
         self.assertIn("Xcode 99.0", text)
-        self.assertIn(f"DEVELOPER_DIR={dev_dir}", text)
+        self.assertIn(f"DEVELOPER_DIR={self.dev_dir}", text)
+        self.assertIn("RECTANGLE_SIGN_IDENTITY=-", text)
 
     def test_check_stops_naming_developer_dir_when_xcode_is_missing(self):
-        dev_dir = self.root / "NoXcode.app" / "Contents" / "Developer"
-        with self.assertRaisesRegex(own_build.OwnBuildError, f"DEVELOPER_DIR={dev_dir}"):
-            own_build.check({"DEVELOPER_DIR": str(dev_dir)})
+        with self.assertRaisesRegex(own_build.OwnBuildError, f"DEVELOPER_DIR={self.dev_dir}"):
+            own_build.check(self.environ())
 
     def test_check_stops_when_xcodebuild_fails(self):
-        dev_dir = self.root / "Broken.app" / "Contents" / "Developer"
-        make_fake_xcode(dev_dir, exit_status=3)
+        make_fake_xcode(self.dev_dir, self.xcode_log, exit_status=3)
         with self.assertRaisesRegex(own_build.OwnBuildError, "exit status 3.*fake failure"):
-            own_build.check({"DEVELOPER_DIR": str(dev_dir), "PATH": os.environ["PATH"]})
+            own_build.check(self.environ())
+
+    def test_check_stops_naming_the_variable_when_the_identity_is_unset(self):
+        make_fake_xcode(self.dev_dir, self.xcode_log)
+        with self.assertRaisesRegex(own_build.OwnBuildError, "RECTANGLE_SIGN_IDENTITY is not set"):
+            own_build.check(self.environ(RECTANGLE_SIGN_IDENTITY=None))
+
+    def test_check_stops_when_the_identity_is_not_in_the_keychain(self):
+        make_fake_xcode(self.dev_dir, self.xcode_log)
+        with self.assertRaisesRegex(own_build.OwnBuildError, "'No Such Identity 7f3a' is not a valid"):
+            own_build.check(self.environ(RECTANGLE_SIGN_IDENTITY="No Such Identity 7f3a"))
+
+    def test_identity_is_found_by_name_or_hash_in_the_security_listing(self):
+        write_executable(self.bin / "security",
+                         "#!/bin/sh\n"
+                         "echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 \"Apple Development: A B (XYZ)\"'\n"
+                         "echo '     1 valid identities found'\n")
+        for identity in ("Apple Development: A B (XYZ)", "0123456789ABCDEF0123456789ABCDEF01234567"):
+            self.assertEqual(own_build.sign_identity(self.environ(RECTANGLE_SIGN_IDENTITY=identity)), identity)
+        with self.assertRaises(own_build.OwnBuildError):
+            own_build.sign_identity(self.environ(RECTANGLE_SIGN_IDENTITY="Apple Development"))
 
     def test_developer_dir_defaults_to_the_app_store_xcode(self):
         self.assertEqual(own_build.developer_dir({}), Path("/Applications/Xcode.app/Contents/Developer"))
 
     def test_main_returns_2_and_names_developer_dir_on_error(self):
-        dev_dir = self.root / "Missing"
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            status = own_build.main(["check"], environ={"DEVELOPER_DIR": str(dev_dir)})
+            status = own_build.main(["check"], environ=self.environ())
         self.assertEqual(status, 2)
         self.assertIn("DEVELOPER_DIR", stderr.getvalue())
 
     def test_main_prints_the_version_on_success(self):
-        dev_dir = self.root / "Xcode.app" / "Contents" / "Developer"
-        make_fake_xcode(dev_dir)
+        make_fake_xcode(self.dev_dir, self.xcode_log)
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            status = own_build.main(["check"], environ={"DEVELOPER_DIR": str(dev_dir), "PATH": os.environ["PATH"]})
+            status = own_build.main(["check"], environ=self.environ())
         self.assertEqual(status, 0)
         self.assertIn("Xcode 99.0", stdout.getvalue())
+
+
+class BuildTest(ToolTestCase):
+    def setUp(self):
+        super().setUp()
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        make_fake_xcode(self.dev_dir, self.xcode_log)
+
+    def test_build_yields_a_bundle_that_codesign_signs_and_verifies(self):
+        app = own_build.build(self.environ(), repo_root=self.repo)
+        self.assertEqual(app, self.repo / "build" / "release-macos-arm64" / "Build" / "Products" / "Release"
+                         / "Rectangle.app")
+        verify = subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], capture_output=True)
+        self.assertEqual(verify.returncode, 0, verify.stderr)
+        details = subprocess.run(["codesign", "-dv", str(app)], capture_output=True, text=True).stderr
+        self.assertIn("Signature=adhoc", details)
+        self.assertIn("runtime", details)
+
+    def test_build_passes_release_own_build_and_ad_hoc_signing_to_xcodebuild(self):
+        own_build.build(self.environ(), repo_root=self.repo)
+        args = self.xcode_log.read_text().splitlines()
+        self.assertEqual(args[0], "build")
+        for expected in (["-configuration", "Release"], ["-scheme", "Rectangle"],
+                         ["-derivedDataPath", str(self.repo / "build" / "release-macos-arm64")]):
+            index = args.index(expected[0])
+            self.assertEqual(args[index:index + 2], expected)
+        self.assertIn("SWIFT_ACTIVE_COMPILATION_CONDITIONS=OWN_BUILD", args)
+        self.assertIn("CODE_SIGN_IDENTITY=-", args)
+
+    def test_build_stops_naming_the_variable_before_building_when_the_identity_is_unset(self):
+        with self.assertRaisesRegex(own_build.OwnBuildError, "RECTANGLE_SIGN_IDENTITY is not set"):
+            own_build.build(self.environ(RECTANGLE_SIGN_IDENTITY=None), repo_root=self.repo)
+        self.assertFalse(self.xcode_log.exists())
+
+    def test_build_stops_when_xcodebuild_fails(self):
+        make_fake_xcode(self.dev_dir, self.xcode_log, exit_status=65)
+        with self.assertRaisesRegex(own_build.OwnBuildError, "the Release build failed with exit status 65"):
+            own_build.build(self.environ(), repo_root=self.repo)
+
+
+class InstallTest(ToolTestCase):
+    def setUp(self):
+        super().setUp()
+        self.applications = self.root / "Applications"
+        self.applications.mkdir()
+        self.installed = self.applications / "Rectangle.app"
+        make_app(self.installed, marker="old")
+        ad_hoc_sign(self.installed)
+
+    def marker(self):
+        return (self.installed / "Contents" / "Resources" / "marker.txt").read_text()
+
+    def test_install_replaces_the_older_bundle_and_opens_it(self):
+        app = make_app(self.root / "build" / "Rectangle.app", marker="new")
+        ad_hoc_sign(app)
+        target = own_build.install(self.environ(), app, self.applications)
+        self.assertEqual(target, self.installed)
+        self.assertEqual(self.marker(), "new")
+        verify = subprocess.run(["codesign", "--verify", "--deep", "--strict", str(target)], capture_output=True)
+        self.assertEqual(verify.returncode, 0, verify.stderr)
+        self.assertEqual(sorted(p.name for p in self.applications.iterdir()), ["Rectangle.app"])
+        commands = self.commands()
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(commands[0].startswith("osascript -e"))
+        self.assertIn('application id "com.knollsoft.Rectangle"', commands[0])
+        self.assertEqual(commands[1], f"open {self.installed}")
+
+    def test_install_into_an_empty_applications_folder(self):
+        shutil.rmtree(self.installed)
+        app = make_app(self.root / "build" / "Rectangle.app")
+        ad_hoc_sign(app)
+        own_build.install(self.environ(), app, self.applications)
+        self.assertEqual(self.marker(), "new")
+
+    def test_install_refuses_a_wrong_bundle_identifier(self):
+        app = make_app(self.root / "build" / "Rectangle.app", bundle_id="com.knollsoft.Rectangle.debug")
+        ad_hoc_sign(app)
+        with self.assertRaisesRegex(own_build.OwnBuildError, "bundle identifier is 'com.knollsoft.Rectangle.debug'"):
+            own_build.install(self.environ(), app, self.applications)
+        self.assertEqual(self.marker(), "old")
+        self.assertEqual(self.commands(), [])
+
+    def test_install_refuses_an_unsigned_bundle(self):
+        app = make_app(self.root / "build" / "Rectangle.app")
+        subprocess.run(["codesign", "--remove-signature", str(app / "Contents" / "MacOS" / "Rectangle")],
+                       check=True, capture_output=True)
+        with self.assertRaisesRegex(own_build.OwnBuildError, "verifying the signature"):
+            own_build.install(self.environ(), app, self.applications)
+        self.assertEqual(self.marker(), "old")
+        self.assertEqual(self.commands(), [])
+
+    def test_install_leaves_the_old_bundle_in_place_when_the_copy_fails(self):
+        app = make_app(self.root / "build" / "Rectangle.app")
+        ad_hoc_sign(app)
+        self.applications.chmod(0o555)
+        with self.assertRaisesRegex(own_build.OwnBuildError, "copying"):
+            own_build.install(self.environ(), app, self.applications)
+        self.assertEqual(self.marker(), "old")
+        self.assertEqual(sorted(p.name for p in self.applications.iterdir()), ["Rectangle.app"])
+        self.assertEqual(self.commands(), [])
+
+    def test_install_stops_when_there_is_no_build(self):
+        with self.assertRaisesRegex(own_build.OwnBuildError, "run `own_build.py build` first"):
+            own_build.install(self.environ(), self.root / "missing" / "Rectangle.app", self.applications)
+        self.assertEqual(self.marker(), "old")
 
 
 if __name__ == "__main__":

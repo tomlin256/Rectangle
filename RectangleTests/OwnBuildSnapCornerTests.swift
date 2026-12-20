@@ -93,6 +93,39 @@ final class OwnBuildSnapCornerTests: XCTestCase {
         XCTAssertEqual(corner(2870, 850, in: offset), .tr)
     }
 
+    func testDefaultsRegisteredOnce() throws {
+        let key = Defaults.cornerSnapAreaBelowMenuBar.key
+        let saved = Defaults.cornerSnapAreaBelowMenuBar.enabled
+        let shortcutKeys = WindowAction.active.map(\.name) + TodoManager.defaultsKeys + StackBadgeManager.defaultsKeys
+        let savedShortcuts = shortcutKeys.map { UserDefaults.standard.object(forKey: $0) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            Defaults.cornerSnapAreaBelowMenuBar.enabled = saved
+            for (key, value) in zip(shortcutKeys, savedShortcuts) {
+                if let value { UserDefaults.standard.set(value, forKey: key) }
+                else { UserDefaults.standard.removeObject(forKey: key) }
+            }
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        // The test host's launch registered it.
+        XCTAssertEqual(Defaults.array.filter { $0.key == key }.count, 1)
+        Defaults.registerOwnBuildDefaults()
+        Defaults.registerOwnBuildDefaults()
+        XCTAssertEqual(Defaults.array.filter { $0.key == key }.count, 1)
+
+        Defaults.cornerSnapAreaBelowMenuBar.enabled = false
+        let exported = try XCTUnwrap(Defaults.encoded())
+        XCTAssertEqual(Defaults.convert(jsonString: exported)?.defaults[key]?.bool, false)
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("RectangleConfig.json")
+        try exported.write(to: file, atomically: true, encoding: .utf8)
+        Defaults.cornerSnapAreaBelowMenuBar.enabled = true
+        Defaults.load(fileUrl: file, notificationCenter: NotificationCenter())
+        XCTAssertFalse(Defaults.cornerSnapAreaBelowMenuBar.enabled)
+    }
+
     func testManagerUsesBelowMenuBarCorner() throws {
         let saved = Defaults.cornerSnapAreaBelowMenuBar.enabled
         let savedSize = Defaults.cornerSnapAreaSize.value

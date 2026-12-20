@@ -46,6 +46,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     func applicationDidFinishLaunching(_ aNotification: Notification) {
+#if OWN_BUILD
+        Defaults.registerOwnBuildDefaults()
+#endif
         Defaults.loadFromSupportDir()
         migrateShowEighthsInMenu()
 

@@ -7,6 +7,16 @@ extension Defaults {
     /// When on, the top corner snap areas reach down past the menu bar by its height, so a drag released
     /// just below the menu bar reaches them.
     static let cornerSnapAreaBelowMenuBar = BoolDefault(key: "cornerSnapAreaBelowMenuBar", defaultValue: true)
+
+    /// This fork's settings that export and import with the configuration file.
+    static let ownBuildArray: [Default] = [cornerSnapAreaBelowMenuBar]
+
+    /// Adds `ownBuildArray` to `array`, once however often it is called. Called at launch before the
+    /// configuration file is loaded.
+    static func registerOwnBuildDefaults() {
+        let listed = Set(array.map(\.key))
+        array.append(contentsOf: ownBuildArray.filter { !listed.contains($0.key) })
+    }
 }
 
 /// Top corner detection that measures from the bottom of the menu bar rather than the top of the screen.

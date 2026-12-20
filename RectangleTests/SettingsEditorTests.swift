@@ -322,4 +322,167 @@ final class SettingsCatalogTests: XCTestCase {
         return []
     }
 }
+
+final class SettingsEditorModelTests: XCTestCase {
+    private var center: NotificationCenter!
+    private var posted: [Notification.Name] = []
+    private var observers: [NSObjectProtocol] = []
+
+    override func setUp() {
+        super.setUp()
+        center = NotificationCenter()
+        posted = []
+        observers = [Notification.Name.configImported, .defaultSnapAreas].map { name in
+            center.addObserver(forName: name, object: nil, queue: nil) { [weak self] in self?.posted.append($0.name) }
+        }
+    }
+
+    override func tearDown() {
+        observers.forEach(center.removeObserver)
+        SettingsEditorTestKeys.removeAll()
+        super.tearDown()
+    }
+
+    private func model(_ entries: [SettingEntry], userDefaults: UserDefaults = .standard) -> SettingsEditorModel {
+        SettingsEditorModel(entries: entries, userDefaults: userDefaults, notificationCenter: center)
+    }
+
+    private func row(_ model: SettingsEditorModel, _ key: String) -> SettingsEditorModel.Row {
+        model.rows.first { $0.key == key }!
+    }
+
+    func testEditorModelBuildsRowForEveryCatalogEntry() {
+        let model = SettingsEditorModel(notificationCenter: center)
+        XCTAssertEqual(model.rows.map(\.key), SettingsCatalog.entries.map(\.key))
+        let margin = row(model, Defaults.snapEdgeMarginTop.key)
+        XCTAssertTrue(margin.needsRestart)
+        XCTAssertEqual(margin.defaultValue, "5.0")
+        XCTAssertEqual(margin.kindName, "float")
+        XCTAssertTrue(row(model, Defaults.blurAppearance.key).enumCases.hasPrefix("0 = system, 1 = light"))
+    }
+
+    func testIsSetReadsInjectedSuite() throws {
+        let suiteName = SettingsEditorTestKeys.fresh()
+        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let setting = BoolDefault(key: SettingsEditorTestKeys.fresh())
+        XCTAssertFalse(row(model([.bool(setting)], userDefaults: suite), setting.key).isSet)
+        suite.set(true, forKey: setting.key)
+        XCTAssertTrue(row(model([.bool(setting)], userDefaults: suite), setting.key).isSet)
+    }
+
+    func testApplyUpdatesObjectAndPostsConfigImported() {
+        let setting = BoolDefault(key: SettingsEditorTestKeys.fresh())
+        let model = model([.bool(setting)])
+        XCTAssertNil(model.apply("true", to: setting.key))
+        XCTAssertTrue(setting.enabled)
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: setting.key))
+        XCTAssertEqual(posted, [.configImported])
+        XCTAssertEqual(row(model, setting.key).value, "true")
+        XCTAssertTrue(row(model, setting.key).isSet)
+        XCTAssertFalse(model.restartNeeded)
+    }
+
+    func testApplyInvalidLeavesValueUntouched() {
+        let setting = FloatDefault(key: SettingsEditorTestKeys.fresh(), defaultValue: 5)
+        let model = model([.float(setting, 5)])
+        XCTAssertEqual(model.apply("abc", to: setting.key), .notNumber)
+        XCTAssertEqual(model.apply("0", to: setting.key), .zeroReadsAsDefault)
+        XCTAssertEqual(setting.value, 5)
+        XCTAssertNil(UserDefaults.standard.object(forKey: setting.key))
+        XCTAssertEqual(posted, [])
+        XCTAssertEqual(model.errors[setting.key], SettingParseError.zeroReadsAsDefault.message)
+        XCTAssertNil(model.apply("7", to: setting.key))
+        XCTAssertNil(model.errors[setting.key])
+    }
+
+    func testResetRemovesKeyAndRestoresDefault() {
+        let setting = FloatDefault(key: SettingsEditorTestKeys.fresh(), defaultValue: 5)
+        let model = model([.float(setting, 5)])
+        model.apply("7.5", to: setting.key)
+        XCTAssertEqual(UserDefaults.standard.float(forKey: setting.key), 7.5)
+        model.reset(setting.key)
+        XCTAssertEqual(setting.value, 5)
+        XCTAssertNil(UserDefaults.standard.object(forKey: setting.key))
+        XCTAssertEqual(row(model, setting.key).value, "5.0")
+        XCTAssertFalse(row(model, setting.key).isSet)
+        XCTAssertEqual(posted, [.configImported, .configImported])
+    }
+
+    func testOptionalBoolResetToUnset() {
+        let setting = OptionalBoolDefault(key: SettingsEditorTestKeys.fresh())
+        let model = model([.optionalBool(setting)])
+        model.apply("false", to: setting.key)
+        XCTAssertEqual(setting.enabled, false)
+        XCTAssertEqual(UserDefaults.standard.integer(forKey: setting.key), 2)
+        model.reset(setting.key)
+        XCTAssertNil(setting.enabled)
+        XCTAssertNil(UserDefaults.standard.object(forKey: setting.key))
+        XCTAssertEqual(row(model, setting.key).value, "unset")
+    }
+
+    func testJSONResetRestoresFallback() {
+        let setting = JSONDefault<[String]>(key: SettingsEditorTestKeys.fresh(), defaultValue: ["a"])
+        let model = model([.json(setting, ["a"])])
+        XCTAssertNil(model.apply(#"["b","c"]"#, to: setting.key))
+        XCTAssertEqual(setting.typedValue, ["b", "c"])
+        model.reset(setting.key)
+        XCTAssertEqual(setting.typedValue, ["a"])
+        XCTAssertNil(UserDefaults.standard.object(forKey: setting.key))
+        XCTAssertEqual(row(model, setting.key).value, #"["a"]"#)
+    }
+
+    func testIntEnumApplyStoresRawValue() {
+        let setting = IntEnumDefault<CornerCycleExpansionMode>(key: SettingsEditorTestKeys.fresh(), defaultValue: .horizontal)
+        let model = model([.intEnum(setting, .horizontal)])
+        XCTAssertNotNil(model.apply("63", to: setting.key))
+        XCTAssertNil(model.apply("1", to: setting.key))
+        XCTAssertEqual(setting.value.rawValue, 1)
+        XCTAssertEqual(UserDefaults.standard.integer(forKey: setting.key), 1)
+    }
+
+    func testExtraNotificationPostedAfterConfigImported() {
+        let setting = JSONDefault<[String]>(key: SettingsEditorTestKeys.fresh())
+        let model = model([.json(setting, extraNotification: .defaultSnapAreas)])
+        model.apply(#"["x"]"#, to: setting.key)
+        XCTAssertEqual(posted, [.configImported, .defaultSnapAreas])
+    }
+
+    func testRestartNeededOnlyAfterLaunchOnlyChange() {
+        let plain = BoolDefault(key: SettingsEditorTestKeys.fresh())
+        let launchOnly = FloatDefault(key: SettingsEditorTestKeys.fresh(), defaultValue: 5)
+        let model = model([.bool(plain), .float(launchOnly, 5, restart: true)])
+        model.apply("true", to: plain.key)
+        XCTAssertFalse(model.restartNeeded)
+        model.apply("nope", to: launchOnly.key)
+        XCTAssertFalse(model.restartNeeded)
+        model.reset(launchOnly.key)
+        XCTAssertTrue(model.restartNeeded)
+    }
+
+    func testSearchFiltersByKey() {
+        let model = SettingsEditorModel(notificationCenter: center)
+        model.search = " SNAPEDGE "
+        XCTAssertEqual(model.visibleRows.map(\.key),
+                       ["snapEdgeMarginTop", "snapEdgeMarginBottom", "snapEdgeMarginLeft", "snapEdgeMarginRight"])
+        model.search = ""
+        XCTAssertEqual(model.visibleRows.count, SettingsCatalog.entries.count)
+    }
+
+    func testReloadsOnConfigImported() {
+        let setting = IntDefault(key: SettingsEditorTestKeys.fresh())
+        let model = model([.int(setting)])
+        setting.value = 9
+        XCTAssertEqual(row(model, setting.key).value, "0")
+        Notification.Name.configImported.post(center: center)
+        XCTAssertEqual(row(model, setting.key).value, "9")
+    }
+
+    func testUnknownKeyChangesNothing() {
+        let model = model([])
+        XCTAssertNil(model.apply("1", to: "noSuchKey"))
+        model.reset("noSuchKey")
+        XCTAssertEqual(posted, [])
+    }
+}
 #endif

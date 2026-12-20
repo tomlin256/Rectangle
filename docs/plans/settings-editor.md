@@ -83,13 +83,19 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
   `testApplyInvalidLeavesValueUntouched`, `testResetRemovesKeyAndRestoresDefault`, `testOptionalBoolResetToUnset`.
   Write tests use test-only keys (`ownBuild.settingsEditorTest.*`) that tearDown removes.
 - Done: these pass.
+- Outcome: done, with more tests than planned: `testEditorModelBuildsRowForEveryCatalogEntry` (moved from Step 3, as
+  it tests the model), `testJSONResetRestoresFallback`, `testIntEnumApplyStoresRawValue`,
+  `testExtraNotificationPostedAfterConfigImported`, `testRestartNeededOnlyAfterLaunchOnlyChange`,
+  `testSearchFiltersByKey`, `testReloadsOnConfigImported`, `testUnknownKeyChangesNothing`. The model reloads its rows
+  on `.configImported`, so an Import while the editor is open shows too. Mutants (reset keeping the key, the restart
+  flag never set) failed the tests.
 
 ### Step 3: editor window and button
 
 - `SettingsEditorView` (a SwiftUI table: key, value editor, default, set, restart badge, reset per row, search) in one
   shared window, with a "Restart Rectangle to apply" note once a launch-only setting changes. The button goes in
   `AppSettingsView`.
-- Tests: `testEditorModelBuildsRowForEveryCatalogEntry` and a smoke test that hosts the view.
+- Tests: a smoke test that hosts the view.
 - Done: these pass; by hand, editing `gapSize` takes effect at once and a margin setting shows the restart badge.
 
 ### Last step: docs and close

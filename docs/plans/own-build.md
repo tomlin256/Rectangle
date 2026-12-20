@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#1](https://github.com/tomlin256/Rectangle/issues/1).
 
-Status: approved on 2026-12-19 with every decision as written; in progress.
+Status: done on 2026-12-20.
 
 ## Goal
 
@@ -310,3 +310,12 @@ Filled in as the steps land.
   stopped with its path named and `MERGE_HEAD` left, a failing `gh` stopped before the merge. 26 tool tests in all.
 - The real `sync` reported nothing new: rxhanson/Rectangle's `main` is still 1ddb1db (ahead 0, behind 0). The gate
   (839 tests, 0 failures), `build` and `install` then passed.
+
+### Last step (2026-12-20)
+
+- Acceptance on this Mac, by Rob: ⌃⌥←, ⌃⌥→ and ⌃⌥↩ move windows; dragging to the left edge and to a corner snaps;
+  a changed setting survived a rebuild and install; no permission prompt after any reinstall; no update controls in
+  the status menu or Settings.
+- `CLAUDE.md` gained the tool's commands, the gate and their invariants.
+
+Left for later: nothing.

@@ -8,9 +8,40 @@ or an update feed, and it sends nothing upstream.
 This repository is public and stands alone: its files, issues and commit messages describe this fork and upstream
 Rectangle, and nothing else.
 
-The first plan, `docs/plans/own-build.md` ([tomlin256/Rectangle#1](https://github.com/tomlin256/Rectangle/issues/1)),
-picks the toolchain, the signing identity, the update path and the sync with upstream; the build, the gate and
-their invariants are added here as its steps land.
+`docs/plans/own-build.md` ([tomlin256/Rectangle#1](https://github.com/tomlin256/Rectangle/issues/1)) set up the
+build, the gate and the sync with upstream below.
+
+## Build and gate
+
+`tools/own_build.py` (Python standard library, run with `cd tools && pipenv run python own_build.py <command>`):
+
+- `check`, `build`, `install`: the Release build with `OWN_BUILD` into `build/release-macos-arm64`, signed with
+  `RECTANGLE_SIGN_IDENTITY` (a code-signing identity's name or SHA-1 hash, from
+  `security find-identity -v -p codesigning`, never committed), installed as `/Applications/Rectangle.app`.
+- `sync`: on a clean `own-build`, `gh repo sync` of `main`, then a merge of `origin/main`; a conflict is left in
+  progress for you.
+
+The gate, run before every checkpoint commit:
+
+    DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild test \
+        -project Rectangle.xcodeproj -scheme Rectangle -destination 'platform=macOS' \
+        -derivedDataPath build/debug-macos-arm64 CODE_SIGN_IDENTITY=- \
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG OWN_BUILD'
+    cd tools && pipenv run python -m unittest discover -s tests && pipenv run python own_build.py build
+
+Invariants:
+
+- `OWN_BUILD` is set for the own build and the gate's tests; under it the app never creates Sparkle's updater and
+  shows no update controls. `RectangleTests/OwnBuildTests.swift` fails when the tests are built without it.
+  Upstream's lines are changed only inside `#if OWN_BUILD` fences, kept as small as the change needs.
+- The Accessibility grant (on macOS 27.2, Privacy & Security, "Device Control and Data Access") belongs to the
+  installed app only. Signing every build with the same certificate keeps it across rebuilds; an ad hoc signature
+  would lose it. The Debug test host (`com.knollsoft.Rectangle.debug`) must never hold it: with it, four upstream
+  tests fail on every run. `tccutil reset Accessibility com.knollsoft.Rectangle.debug` removes it.
+- The Apple Development certificate needs Apple's WWDR G3 intermediate in the keychain to count as valid, and
+  expires a year after it was made; `check` then fails, naming the identity.
+- Upstream's GitHub workflow does not run in the fork, since a fork's workflows stay off until turned on in its
+  Actions tab; the local gate is the only one.
 
 ## Branches
 
@@ -44,6 +75,7 @@ their invariants are added here as its steps land.
 - Cite this fork's issues as `tomlin256/Rectangle#N` and upstream's as `rxhanson/Rectangle#N`, in files and commit
   messages alike; new text never uses a bare `#N`. A commit that serves an issue names it in its subject:
   `type(tomlin256/Rectangle#N): what changed`.
-- Every change comes with unit tests: XCTest in `RectangleTests/` for the app.
+- Every change comes with unit tests: XCTest in `RectangleTests/` for the app, `unittest` in `tools/tests/` for the
+  tool.
 - Swift follows upstream: 4-space indent, and a new file opens with `/// <FileName>.swift` and a blank line, the
   header that `Rectangle.xcodeproj/xcshareddata/IDETemplateMacros.plist` gives.

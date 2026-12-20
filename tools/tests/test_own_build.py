@@ -283,5 +283,95 @@ class InstallTest(ToolTestCase):
         self.assertEqual(self.marker(), "old")
 
 
+class SyncTest(unittest.TestCase):
+    """A temporary upstream, the fork's bare origin and a checkout on own-build. The fake gh brings origin's
+    main up to upstream's, as gh repo sync does on GitHub."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        self.env = {"PATH": f"{self.root / 'bin'}:{SYSTEM_PATH}", "HOME": str(self.root),
+                    "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                    "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
+        self.upstream = self.root / "upstream"
+        self.origin = self.root / "origin.git"
+        self.repo = self.root / "fork"
+        self.gh_log = self.root / "gh.log"
+        self.git(self.root, "init", "-q", "-b", "main", str(self.upstream))
+        self.commit(self.upstream, "app.txt", "line 1\nline 2\nline 3\n", "upstream: first")
+        self.git(self.root, "clone", "-q", "--bare", str(self.upstream), str(self.origin))
+        self.git(self.root, "clone", "-q", str(self.origin), str(self.repo))
+        self.git(self.repo, "switch", "-q", "-c", "own-build")
+        self.commit(self.repo, "fork.txt", "the fork's own file\n", "fork: own file")
+        self.git(self.repo, "push", "-q", "-u", "origin", "own-build")
+        write_executable(self.root / "bin" / "gh",
+                         "#!/bin/sh\n"
+                         f'echo "$@" >> "{self.gh_log}"\n'
+                         f'exec git -C "{self.upstream}" push -q "{self.origin}" main:main\n')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, cwd, *args):
+        result = subprocess.run(["git", "-C", str(cwd), *args], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def commit(self, repo, name, text, message):
+        (repo / name).write_text(text)
+        self.git(repo, "add", name)
+        self.git(repo, "commit", "-q", "-m", message)
+
+    def test_new_upstream_commits_are_merged(self):
+        self.commit(self.upstream, "app.txt", "line 1\nline 2 changed\nline 3\n", "upstream: second")
+        self.commit(self.upstream, "new.txt", "new\n", "upstream: third")
+        result = own_build.sync(self.env, self.repo)
+        self.assertEqual(result, "merged 2 commit(s) of origin/main into own-build")
+        self.assertEqual(self.gh_log.read_text().strip(), "repo sync tomlin256/Rectangle --branch main")
+        self.assertEqual((self.repo / "app.txt").read_text(), "line 1\nline 2 changed\nline 3\n")
+        self.assertTrue((self.repo / "fork.txt").exists())
+        parents = self.git(self.repo, "rev-list", "--parents", "-n", "1", "HEAD").split()
+        self.assertEqual(len(parents), 3, "a merge commit, never a rebase")
+        self.assertEqual(self.git(self.repo, "rev-list", "--count", "HEAD..origin/main"), "0")
+
+    def test_nothing_new_is_reported_and_changes_nothing(self):
+        head = self.git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(own_build.sync(self.env, self.repo), "own-build already has every commit of origin/main")
+        self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), head)
+
+    def test_a_dirty_tree_is_refused_before_anything_runs(self):
+        (self.repo / "fork.txt").write_text("edited\n")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "uncommitted changes"):
+            own_build.sync(self.env, self.repo)
+        self.assertFalse(self.gh_log.exists())
+
+    def test_an_untracked_file_is_refused(self):
+        (self.repo / "stray.txt").write_text("x\n")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "stray.txt"):
+            own_build.sync(self.env, self.repo)
+
+    def test_another_branch_is_refused(self):
+        self.git(self.repo, "switch", "-q", "main")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "is on 'main'.*git switch own-build"):
+            own_build.sync(self.env, self.repo)
+        self.assertFalse(self.gh_log.exists())
+
+    def test_a_conflict_stops_with_the_paths_named_and_the_merge_left_in_progress(self):
+        self.commit(self.upstream, "app.txt", "line 1\nupstream's line 2\nline 3\n", "upstream: edit")
+        self.commit(self.repo, "app.txt", "line 1\nthe fork's line 2\nline 3\n", "fork: edit")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "conflicts in:\napp.txt\n.*left in progress"):
+            own_build.sync(self.env, self.repo)
+        self.assertTrue((self.repo / ".git" / "MERGE_HEAD").exists())
+        self.assertIn("<<<<<<<", (self.repo / "app.txt").read_text())
+
+    def test_a_failing_gh_stops_before_the_merge(self):
+        write_executable(self.root / "bin" / "gh", "#!/bin/sh\necho 'not logged in' >&2\nexit 4\n")
+        head = self.git(self.repo, "rev-parse", "HEAD")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "gh repo sync.*exit status 4.*not logged in"):
+            own_build.sync(self.env, self.repo)
+        self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), head)
+
+
 if __name__ == "__main__":
     unittest.main()

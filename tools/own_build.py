@@ -14,6 +14,8 @@ Commands:
     build    The Release build with OWN_BUILD into build/release-macos-arm64, signed with
              RECTANGLE_SIGN_IDENTITY and verified.
     install  Quits a running Rectangle, replaces <applications>/Rectangle.app with the build and opens it.
+    sync     On a clean own-build: brings the fork's main up to rxhanson/Rectangle's with gh repo sync, fetches
+             origin and merges origin/main. A conflict stops it with the merge left in progress.
 
 Xcode is reached through DEVELOPER_DIR for each command this tool runs, so the
 developer directory selected with xcode-select is never changed.
@@ -36,6 +38,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 RELEASE_DERIVED_DATA = Path("build") / "release-macos-arm64"
 BUILT_APP = Path("Build") / "Products" / "Release" / APP_NAME
 DEFAULT_APPLICATIONS = Path("/Applications")
+FORK_REPO = "tomlin256/Rectangle"
+BUILD_BRANCH = "own-build"
+UPSTREAM_REF = "origin/main"
 
 # Quits the installed Rectangle if it runs, and waits up to 10 s for it to go.
 QUIT_SCRIPT = f"""
@@ -203,10 +208,46 @@ def install(environ, app, applications=DEFAULT_APPLICATIONS):
     return target
 
 
+def git(repo, args, environ, what):
+    return run(["git", "-C", repo, *args], environ, what).strip()
+
+
+def sync(environ, repo=REPO_ROOT):
+    """Merge rxhanson/Rectangle's main into own-build through the fork's main; return what happened.
+
+    Refuses unless repo is on own-build with a clean work tree. A conflict raises OwnBuildError naming the
+    conflicted paths, with the merge left in progress for resolving by hand.
+    """
+    branch = git(repo, ["rev-parse", "--abbrev-ref", "HEAD"], environ, "reading the current branch")
+    if branch != BUILD_BRANCH:
+        raise OwnBuildError(f"{repo} is on {branch!r}: sync merges into {BUILD_BRANCH!r} only; "
+                            f"git switch {BUILD_BRANCH} first")
+    dirty = git(repo, ["status", "--porcelain"], environ, "reading the work tree's status")
+    if dirty:
+        raise OwnBuildError(f"{repo} has uncommitted changes; commit them first:\n{dirty}")
+
+    run(["gh", "repo", "sync", FORK_REPO, "--branch", "main"], environ,
+        f"gh repo sync {FORK_REPO} --branch main")
+    git(repo, ["fetch", "origin"], environ, "git fetch origin")
+    new = git(repo, ["rev-list", "--count", f"HEAD..{UPSTREAM_REF}"], environ, f"counting new {UPSTREAM_REF} commits")
+    if new == "0":
+        return f"{BUILD_BRANCH} already has every commit of {UPSTREAM_REF}"
+    try:
+        git(repo, ["merge", "--no-edit", UPSTREAM_REF], environ, f"git merge {UPSTREAM_REF}")
+    except OwnBuildError as error:
+        conflicted = git(repo, ["diff", "--name-only", "--diff-filter=U"], environ, "listing conflicted paths")
+        if not conflicted:
+            raise
+        raise OwnBuildError(
+            f"merging {UPSTREAM_REF} conflicts in:\n{conflicted}\nThe merge is left in progress: resolve "
+            "these paths and commit, or git merge --abort.") from error
+    return f"merged {new} commit(s) of {UPSTREAM_REF} into {BUILD_BRANCH}"
+
+
 def main(argv=None, environ=None):
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "build", "install"])
+    parser.add_argument("command", choices=["check", "build", "install", "sync"])
     parser.add_argument("--app", type=Path, default=REPO_ROOT / RELEASE_DERIVED_DATA / BUILT_APP,
                         help="install: the app to install (default: the one `build` makes)")
     parser.add_argument("--applications", type=Path, default=DEFAULT_APPLICATIONS,
@@ -219,6 +260,8 @@ def main(argv=None, environ=None):
             print(build(environ))
         elif args.command == "install":
             print(install(environ, args.app, args.applications))
+        elif args.command == "sync":
+            print(sync(environ))
     except OwnBuildError as error:
         print(f"own_build.py {args.command}: {error}", file=sys.stderr)
         return 2

@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#2](https://github.com/tomlin256/Rectangle/issues/2).
 
-Status: approved 2026-12-20; in progress.
+Status: approved 2026-12-20; code done, the by-hand drag check in Step 3 waits on Rob.
 
 ## Goal
 
@@ -62,6 +62,7 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
   `testOffFlagAndOutsideFrame`, `testManagerUsesBelowMenuBarCorner` (skips on a screen with no inset).
 - Done: these pass, `EarlySnapEdgeTests` stays green, `git diff main -- Rectangle/Snapping/SnapEdgeDetection.swift`
   is empty.
+- Outcome: done. The test host has a menu bar, so `testManagerUsesBelowMenuBarCorner` ran rather than skipped.
 
 ### Step 2: export and import
 
@@ -70,6 +71,8 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
 - Test: `testDefaultsRegisteredOnce` (called twice, the key is listed once and round-trips through `toCodable` and
   `load`).
 - Done: an exported config holds the key and an import loads it.
+- Outcome: done. The test also checks that the test host's launch registered the key, which covers the
+  `AppDelegate.swift` fence, and it round-trips through a real `Defaults.encoded()` file and `Defaults.load(fileUrl:)`.
 
 ### Step 3: settings
 
@@ -78,6 +81,10 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
   `.configImported`. A 3-line fence adds it to `SnapAreaSettingsView`.
 - Test: the model reads and writes both settings.
 - Done: on the Studio Display, the controls show and a drag released just below the menu bar snaps top left.
+- Outcome: the code and `testSettingsModelReadsWritesAndSyncs` are done (reads, writes, clamping to 5 to 200 pt, and
+  a value from an import read as it is and never written back). The build is installed; the controls and the drag
+  are left for Rob to check by hand. The `defaults write` workaround (`cornerSnapAreaSize` 60) is still set on this
+  Mac; the Stepper sets it back to 20.
 
 ### Last step: docs and close
 

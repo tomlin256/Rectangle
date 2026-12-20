@@ -2,8 +2,9 @@
 
 Closes [tomlin256/Rectangle#3](https://github.com/tomlin256/Rectangle/issues/3).
 
-Status: awaiting approval. Starts after [tomlin256/Rectangle#2](corner-snap-menu-bar.md), whose new setting the
-catalog lists.
+Status: approved 2026-12-20, in progress. Runs before [tomlin256/Rectangle#2](corner-snap-menu-bar.md), which was
+planned to go first: the catalog's source-parse test fails when that plan adds its setting, so it adds the catalog
+line with it.
 
 ## Goal
 
@@ -27,9 +28,12 @@ Read-only, on 2026-12-20.
   `BlurMaterialPreference`).
 - `FloatDefault` and `IntDefault` read a stored 0 as the default when the default is not 0.
 - Import and Export are SwiftUI buttons in `AppSettingsView.swift`.
-- Read only at launch: the snap edge margins (`private let` on `SnappingManager`), the margins, short edge size and
-  ignored areas the compound calculations capture, `ignoredSnapAreas` (otherwise read only in a migration),
-  `lastVersion`, `installVersion`.
+- Read only at launch: the snap edge margins (`private let` on `SnappingManager`), the margins and ignored areas the
+  compound calculations capture, `ignoredSnapAreas` (otherwise read only in a migration), `fullIgnoreBundleIds`
+  (`SnappingManager`), `curtainChangeSize` and `smallerShrinksMaximizedHeight` (the shared `ChangeSizeCalculation`),
+  `lastVersion`, `installVersion`. The short edge size is read on every call, so it takes effect at once.
+- The snap area settings are `[Directional: SnapAreaConfig]`, which JSON encodes as an array of alternating keys and
+  values, not an object.
 - The project uses synchronized folders: new Swift files need no `project.pbxproj` edit.
 - `Defaults.swift` had 8 upstream commits in the six months to 2026-12-20.
 
@@ -41,8 +45,11 @@ Read-only, on 2026-12-20.
   A test parses `Defaults.swift` and fails when upstream adds, renames or removes a setting, so drift shows at the
   next merge. Chosen over editing upstream's declarations, which would conflict at every merge.
 - Values are checked by kind. JSON must decode into the setting's type and an enum value must name a case, through
-  conformances the fork adds to `JSONDefault` and `IntEnumDefault`. 0 is refused where the default is not 0, since it
-  would read back as the default.
+  closures that the catalog's generic helpers (`.json(_: JSONDefault<T>)`, `.intEnum(_: IntEnumDefault<E>, _:)`)
+  build from the type, so the kind always matches the `Default` class at compile time. 0 is refused where the default
+  is not 0, since it would read back as the default.
+- The catalog is written one `.kind(Defaults.name[, default][, label: …]),` per line, its defaults spelt as
+  `Defaults.swift` spells them, so the test compares the two files' text.
 - Writing goes through `Default.load(from:)` and posts `.configImported`, as import does; snap area JSON also posts
   `.defaultSnapAreas`. Reset sets the default and removes the key.
 
@@ -56,10 +63,17 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
   format, no UI) and `SettingsCatalog.swift`.
 - Tests, new `RectangleTests/SettingsEditorTests.swift`: accept and reject cases for each kind,
   `testPositiveIntRejectsZero`, `testZeroRejectedWhenDefaultNonZero`, `testJSONValidatesAgainstType`,
-  `testIntEnumRejectsUnknownRaw`, `testFormatRoundTrips`, `testCatalogKeysUnique`, `testNoUnsupportedKinds`,
+  `testSnapAreaJSONValidatesAgainstSnapAreaConfig`, `testIntEnumRejectsUnknownRaw`, `testEnumCasesListsEveryCase`,
+  `testFormatRoundTrips`, `testCatalogKeysUnique`, `testStringEntriesAreNotJSON`, `testHelperDefaultsMatchFreshSettings`,
   `testCatalogCoversDefaultsArray`, `testCatalogCoversEveryDeclaredDefault` (parses `Defaults.swift` and the fork's
-  `extension Defaults` files from `#filePath`), `testCatalogDefaultsMatchSource`, `testRestartKeysExistInCatalog`.
+  `extension Defaults` files from `#filePath`), `testCatalogDefaultsMatchSource`,
+  `testSettingsCapturedInMembersNeedRestart` (every setting copied into a member `let` anywhere in `Rectangle/` is
+  marked restart).
 - Done: these pass.
+- Outcome: done. The typed helpers make `testNoUnsupportedKinds` a compile-time check; the one hole they leave, a
+  `JSONDefault` listed with `.string` (its superclass), is `testStringEntriesAreNotJSON`. `testRestartKeysExistInCatalog`
+  became the source audit `testSettingsCapturedInMembersNeedRestart`, which found three launch-only settings the
+  probe missed. Hand-made mutants (a wrong default, a missing line, a dropped restart flag) each failed the tests.
 
 ### Step 2: reading and writing
 

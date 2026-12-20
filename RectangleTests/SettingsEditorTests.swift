@@ -1,5 +1,6 @@
 /// SettingsEditorTests.swift
 
+import SwiftUI
 import XCTest
 @testable import Rectangle
 
@@ -483,6 +484,26 @@ final class SettingsEditorModelTests: XCTestCase {
         XCTAssertNil(model.apply("1", to: "noSuchKey"))
         model.reset("noSuchKey")
         XCTAssertEqual(posted, [])
+    }
+}
+
+final class SettingsEditorViewTests: XCTestCase {
+
+    func testViewHostsTheCatalog() {
+        let model = SettingsEditorModel(notificationCenter: NotificationCenter())
+        let host = NSHostingView(rootView: SettingsEditorView(model: model))
+        host.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThanOrEqual(host.fittingSize.width, 760)
+        XCTAssertGreaterThanOrEqual(host.fittingSize.height, 400)
+    }
+
+    func testWindowControllerHostsTheEditor() throws {
+        let controller = SettingsEditorWindowController(model: SettingsEditorModel(notificationCenter: NotificationCenter()))
+        let window = try XCTUnwrap(controller.window)
+        XCTAssertEqual(window.title, "Rectangle Settings Editor")
+        XCTAssertFalse(window.isReleasedWhenClosed)
+        XCTAssertTrue(window.contentViewController is NSHostingController<SettingsEditorView>)
     }
 }
 #endif

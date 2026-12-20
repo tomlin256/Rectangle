@@ -95,8 +95,13 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
 - `SettingsEditorView` (a SwiftUI table: key, value editor, default, set, restart badge, reset per row, search) in one
   shared window, with a "Restart Rectangle to apply" note once a launch-only setting changes. The button goes in
   `AppSettingsView`.
-- Tests: a smoke test that hosts the view.
+- Tests: `testViewHostsTheCatalog` and `testWindowControllerHostsTheEditor`, smoke tests that host the view.
 - Done: these pass; by hand, editing `gapSize` takes effect at once and a margin setting shows the restart badge.
+- Outcome: the code and its tests are done. The window keeps one model for the app's lifetime, so the restart note
+  stays until Rectangle restarts, and reloads it on every open, since the settings panes write `Defaults` without
+  posting `.configImported`. Its text is verbatim (`Text(verbatim:)`, non-literal column titles), so the build adds
+  nothing to upstream's `Localizable.xcstrings`. The upstream fence is 7 lines. The check by hand waits for the
+  installed build: the Debug app cannot hold the Accessibility grant, so it cannot show a gap taking effect.
 
 ### Last step: docs and close
 

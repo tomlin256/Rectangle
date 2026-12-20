@@ -29,7 +29,7 @@ final class SettingsEditorModel {
     var search = ""
     /// The last refused edit's message, by key; cleared by a later accepted edit or a reset.
     private(set) var errors: [String: String] = [:]
-    /// A setting read only at launch has changed since the editor opened.
+    /// A setting read only at launch has been changed or reset through this model.
     private(set) var restartNeeded = false
 
     var visibleRows: [Row] {

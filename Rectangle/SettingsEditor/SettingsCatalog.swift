@@ -193,6 +193,7 @@ enum SettingsCatalog {
         .optionalBool(Defaults.applyGapsToMaximize),
         .optionalBool(Defaults.applyGapsToMaximizeHeight),
         .float(Defaults.cornerSnapAreaSize, 20),
+        .bool(Defaults.cornerSnapAreaBelowMenuBar, true),
         .float(Defaults.shortEdgeSnapAreaSize, 145),
         .float(Defaults.cascadeAllDeltaSize, 30),
         .optionalBool(Defaults.sixthsSnapArea),

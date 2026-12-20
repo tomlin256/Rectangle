@@ -822,6 +822,10 @@ class SnappingManager {
     }
     
     func directionalLocationOfCursor(loc: NSPoint, screen: NSScreen, screens: [NSScreen]? = nil) -> Directional? {
+#if OWN_BUILD
+        let insets = NSEdgeInsets(top: marginTop, left: marginLeft, bottom: marginBottom, right: marginRight)
+        if let corner = OwnBuildSnapCorners.topCorner(at: loc, on: screen, margins: insets) { return corner }
+#endif
         return SnapEdgeDetection.direction(
             at: loc, in: screen.frame, screens: (screens ?? NSScreen.screens).map(\.frame),
             margins: NSEdgeInsets(top: marginTop, left: marginLeft, bottom: marginBottom, right: marginRight),

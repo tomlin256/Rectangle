@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#2](https://github.com/tomlin256/Rectangle/issues/2).
 
-Status: awaiting approval.
+Status: approved 2026-12-20; in progress.
 
 ## Goal
 

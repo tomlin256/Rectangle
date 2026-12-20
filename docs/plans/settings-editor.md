@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#3](https://github.com/tomlin256/Rectangle/issues/3).
 
-Status: approved 2026-12-20, in progress. Runs before [tomlin256/Rectangle#2](corner-snap-menu-bar.md), which was
+Status: done 2026-12-20. Runs before [tomlin256/Rectangle#2](corner-snap-menu-bar.md), which was
 planned to go first: the catalog's source-parse test fails when that plan adds its setting, so it adds the catalog
 line with it.
 
@@ -106,6 +106,11 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
 ### Last step: docs and close
 
 The outcome goes here, `CLAUDE.md` gains a line only if an invariant needs it, and tomlin256/Rectangle#3 is closed.
+
+Outcome: done. The build was installed with `own_build.py install`; Rob opened the editor in it and it looked right.
+The planned checks of a live gap change and of the restart note were not run on their own: computer use had no
+Accessibility grant. `CLAUDE.md` gains no line: the catalog's tests carry its one invariant, that every declared
+setting is listed with the default its source gives. The corner snap plan now adds its catalog line in its Step 1.
 
 ## Self-review
 

@@ -53,6 +53,9 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
   `topCorner(at:frame:topInset:margins:cornerSize:)`, a pure `topInset(screenFrame:visibleFrame:)`, and a wrapper
   that reads the screen and the settings live.
 - A 3-line fence at the top of `directionalLocationOfCursor` that returns the fork's corner when there is one.
+- The setting is a `static let` in an `extension Defaults`, and gets its line in
+  `Rectangle/SettingsEditor/SettingsCatalog.swift`, since `SettingsCatalogTests` fails on any declared setting the
+  catalog does not list (tomlin256/Rectangle#3).
 - Tests, new `RectangleTests/OwnBuildSnapCornerTests.swift` (frame 1440x900, margins 5, corner 20, inset 30):
   `testTopCornersReachBelowMenuBar`, `testZeroInsetFallsBackToUpstream`, `testBottomAndEdgesUnaffected`,
   `testTopInsetDerivation` (30, 0 for an auto-hidden menu bar, clamped at 0, side Dock, notch),

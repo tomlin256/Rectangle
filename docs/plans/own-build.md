@@ -301,3 +301,12 @@ Filled in as the steps land.
   three tests under `OWN_BUILD`, and without it one test that fails, so the gate cannot lose the condition unseen.
 - Gate: 839 tests, 0 failures, 3 skipped. The build without `OWN_BUILD` (upstream's) still compiles. Live: no
   update item in the status menu, no update controls in Settings.
+
+### Step 4 (2026-12-20)
+
+- `sync` as in the Design, with 7 tool tests against a temporary upstream, the fork's bare origin and a checkout,
+  where a fake `gh` pushes upstream's `main` to origin's: new commits merged (a merge commit, never a rebase),
+  nothing new reported, a dirty tree, an untracked file and another branch refused before `gh` runs, a conflict
+  stopped with its path named and `MERGE_HEAD` left, a failing `gh` stopped before the merge. 26 tool tests in all.
+- The real `sync` reported nothing new: rxhanson/Rectangle's `main` is still 1ddb1db (ahead 0, behind 0). The gate
+  (839 tests, 0 failures), `build` and `install` then passed.

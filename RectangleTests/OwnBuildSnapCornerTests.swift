@@ -126,6 +126,41 @@ final class OwnBuildSnapCornerTests: XCTestCase {
         XCTAssertFalse(Defaults.cornerSnapAreaBelowMenuBar.enabled)
     }
 
+    func testSettingsModelReadsWritesAndSyncs() {
+        let saved = Defaults.cornerSnapAreaBelowMenuBar.enabled
+        let savedSize = Defaults.cornerSnapAreaSize.value
+        defer {
+            Defaults.cornerSnapAreaBelowMenuBar.enabled = saved
+            Defaults.cornerSnapAreaSize.value = savedSize
+        }
+        Defaults.cornerSnapAreaBelowMenuBar.enabled = true
+        Defaults.cornerSnapAreaSize.value = 20
+        let center = NotificationCenter()
+        let model = OwnBuildCornerSnapSettingsModel(center: center)
+        XCTAssertTrue(model.belowMenuBar)
+        XCTAssertEqual(model.cornerSize, 20)
+
+        model.belowMenuBar = false
+        model.cornerSize = 60
+        XCTAssertFalse(Defaults.cornerSnapAreaBelowMenuBar.enabled)
+        XCTAssertEqual(Defaults.cornerSnapAreaSize.value, 60)
+
+        model.cornerSize = 500
+        XCTAssertEqual(model.cornerSize, 200)
+        XCTAssertEqual(Defaults.cornerSnapAreaSize.value, 200)
+        model.cornerSize = 1
+        XCTAssertEqual(model.cornerSize, 5)
+        XCTAssertEqual(Defaults.cornerSnapAreaSize.value, 5)
+
+        // An import, or a value set outside the range elsewhere, reads as it is and is not written back.
+        Defaults.cornerSnapAreaBelowMenuBar.enabled = true
+        Defaults.cornerSnapAreaSize.value = 300
+        Notification.Name.configImported.post(center: center)
+        XCTAssertTrue(model.belowMenuBar)
+        XCTAssertEqual(model.cornerSize, 300)
+        XCTAssertEqual(Defaults.cornerSnapAreaSize.value, 300)
+    }
+
     func testManagerUsesBelowMenuBarCorner() throws {
         let saved = Defaults.cornerSnapAreaBelowMenuBar.enabled
         let savedSize = Defaults.cornerSnapAreaSize.value

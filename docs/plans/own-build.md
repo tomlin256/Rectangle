@@ -160,7 +160,7 @@ That measures the signing assumption. Checkpoint commit
 
 - `OWN_BUILD` in `AppDelegate.swift` and `AppSettingsView.swift`, as in the Design.
 - Unit tests: an XCTest in `RectangleTests/` that, under `OWN_BUILD`, the app delegate has no updater and the update
-  menu item is hidden; a tool test that `build` passes the condition to `xcodebuild`.
+  menu item is hidden; a tool test that `build` passes the condition to `xcodebuild` (landed in Step 2).
 
 **Done when:** the gate passes, and the installed own build shows no update controls in the status menu or in
 Settings. Checkpoint commit `feat(tomlin256/Rectangle#1): the own build never updates itself`.
@@ -268,7 +268,7 @@ Filled in as the steps land.
   removed it and the gate passed again. The grant belongs to the installed Release app only; CLAUDE.md records this
   in the last step.
 
-### Step 2 (2026-12-19, in progress)
+### Step 2 (2026-12-19 to 2026-12-20)
 
 - `build` and `install` written as in the Design, with 19 tool tests. The fake `xcodebuild` lives in a fake
   `DEVELOPER_DIR`, where `check` and `build` look for it, rather than on `PATH`; `osascript` and `open` are fakes on
@@ -277,4 +277,27 @@ Filled in as the steps land.
 - The real Release build (`-destination 'platform=macOS,arch=arm64'`) takes 34 s from cold. `own_build.py build`
   with `RECTANGLE_SIGN_IDENTITY=-` signs it ad hoc with hardened runtime and `codesign --verify --deep --strict`
   passes; the bundle identifier is `com.knollsoft.Rectangle`.
-- Waiting on the Apple Development certificate for the signed install and the grant measurement.
+- The Apple Development certificate that Xcode made was not a valid identity at first: its issuer is Apple's
+  Worldwide Developer Relations G3 intermediate, and the keychain held only the G1 one, expired in 2023.
+  `AppleWWDRCAG3.cer` from apple.com/certificateauthority, checked to chain to Apple Root CA, imported into the login
+  keychain, made it valid.
+- `RECTANGLE_SIGN_IDENTITY` names the identity by its SHA-1 hash. The signed build's designated requirement is
+  `identifier "com.knollsoft.Rectangle" and anchor apple generic and certificate leaf[subject.CN] = <the identity>`,
+  so it names the certificate, not the build.
+- On this Mac (macOS 27.2.1) the Accessibility list is "Device Control and Data Access" in Privacy & Security.
+  Rectangle's own window names "System & App Protection Override", macOS 27.3's name. The Debug test host had
+  asked again during a test run, so two Rectangle entries showed; `tccutil reset Accessibility
+  com.knollsoft.Rectangle.debug` left the installed app's alone.
+- Measured: the grant given once to the first install was kept by the next `build` and `install`, whose code
+  differed (Step 3's change): no prompt, and ⌃⌥← moved a window.
+
+### Step 3 (2026-12-20)
+
+- `OWN_BUILD` hides `updatesMenuItem` and creates no `SPUStandardUpdaterController` (`AppDelegate.swift`), and
+  Settings shows the version without the update button and toggle (`AppSettingsView.swift`). Outside the fences,
+  `checkAutoCheckForUpdates` and `checkForUpdates` reach the updater through `updaterController?`, since a config
+  import and the action can still call them; that is two characters, and correct in both builds.
+- `RectangleTests/OwnBuildTests.swift` (the test folder is a synchronised group, so the project file is unchanged):
+  three tests under `OWN_BUILD`, and without it one test that fails, so the gate cannot lose the condition unseen.
+- Gate: 839 tests, 0 failures, 3 skipped. The build without `OWN_BUILD` (upstream's) still compiles. Live: no
+  update item in the status menu, no update controls in Settings.

@@ -76,9 +76,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         NotificationCenter.default.addObserver(self, selector: #selector(rebuildMenu), name: .showAdditionalSizesInMenuChanged, object: nil)
 
+#if OWN_BUILD
+        // This fork's own build never updates itself: no updater, and no update menu item.
+        updatesMenuItem.isHidden = true
+#else
         updaterController = SPUStandardUpdaterController(updaterDelegate: nil, userDriverDelegate: self)
         
         checkAutoCheckForUpdates()
+#endif
         
         Notification.Name.configImported.onPost(using: { _ in
             self.checkAutoCheckForUpdates()
@@ -135,7 +140,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func checkAutoCheckForUpdates() {
-        updaterController.updater.automaticallyChecksForUpdates = Defaults.SUEnableAutomaticChecks.enabled
+        updaterController?.updater.automaticallyChecksForUpdates = Defaults.SUEnableAutomaticChecks.enabled
     }
 
     func reloadWindowManagementAfterImport() {
@@ -298,7 +303,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     @IBAction func checkForUpdates(_ sender: Any) {
-        updaterController.checkForUpdates(sender)
+        updaterController?.checkForUpdates(sender)
     }
     
     @IBAction func authorizeAccessibility(_ sender: Any) {

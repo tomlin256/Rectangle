@@ -44,15 +44,19 @@ struct AppSettingsView: View {
             
             Section {
                 HStack {
+#if !OWN_BUILD
                     Button(viewModel.hasPendingUpdate ? "Update Available…" : "Check for Updates…") {
                         viewModel.checkForUpdates()
                     }
                     Spacer()
+#endif
                     Text(viewModel.versionString)
                         .foregroundColor(.secondary)
                         .font(.callout)
                 }
+#if !OWN_BUILD
                 Toggle("Check for updates automatically", isOn: $viewModel.checkForUpdatesAutomatically)
+#endif
             }
 
             Section {

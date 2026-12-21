@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#10](https://github.com/tomlin256/Rectangle/issues/10).
 
-Status: approved 2026-12-21; steps 1 to 3 done. Nothing touches `snap-modes` or an upstream file: every edit is
+Status: approved 2026-12-21; steps 1 to 3 done; step 4 begun: installed 2026-12-21, the check by hand is still to do. Nothing touches `snap-modes` or an upstream file: every edit is
 in `Rectangle/AutoRectangle/` and `RectangleTests/`.
 
 ## Goal

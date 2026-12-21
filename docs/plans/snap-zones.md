@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#5](https://github.com/tomlin256/Rectangle/issues/5).
 
-Status: approved 2026-12-21; implemented and installed 2026-12-21; open until Rob's checks by hand pass.
+Status: approved 2026-12-21; implemented, installed and checked by hand 2026-12-21; closed.
 
 ## Goal
 
@@ -422,9 +422,8 @@ unless a step names another file.
   - The doc comments on `SnapMode` and `SnapModes.registered` have said both things since Step 1; `snap-modes`
     is unchanged at its Step 5 state.
   - `CLAUDE.md` has the `snap-modes` branch rule and where a mode's files go.
-  - tomlin256/Rectangle#5 stays open, against the line above: Steps 1, 5, 6 and 7 each end in a check by hand on
-    the installed build that is Rob's, and none has been made. The issue's comment lists them. It is closed when
-    they pass.
+  - Steps 1, 5, 6 and 7 each end in a check by hand on the installed build that is Rob's. Rob made them on
+    2026-12-21 and found it good, and tomlin256/Rectangle#5 is closed.
   - Nothing was sent upstream. The feature request, as drafted for rxhanson/Rectangle:
 
     > **Title:** A small interface for alternative drag-to-snap behaviours ("snap modes")

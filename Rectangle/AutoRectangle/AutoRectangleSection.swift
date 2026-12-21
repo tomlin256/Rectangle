@@ -28,6 +28,8 @@ final class AutoRectangleSettingsModel {
     /// Why nothing is being learned, when something stands in the way.
     private(set) var problem: String?
     private(set) var isLearning = false
+    /// Whether there is a learner whose observations and model can be shown.
+    private(set) var canShowData = false
     /// What went wrong with the last export or import; nil when it went well.
     private(set) var transferProblem: String?
 
@@ -73,6 +75,7 @@ final class AutoRectangleSettingsModel {
     func refresh() {
         problem = auto.problem
         isLearning = auto.isLearning
+        canShowData = auto.learner != nil
         let map = positions()
         rows = auto.learned(in: map).map { learned in
             Row(id: learned.bundleId, application: applicationName(learned.bundleId), detail: Self.detail(of: learned, in: map))
@@ -163,6 +166,8 @@ struct AutoRectangleSection: View {
                 Button("Forget All") { model.forgetAll() }
                     .disabled(model.rows.isEmpty)
                 Spacer()
+                Button("Show Data…") { LearningDataWindow.shared.show() }
+                    .disabled(!model.canShowData)
                 Button("Export…") { model.chooseExport() }
                     .disabled(!model.isLearning)
                 Button("Import…") { model.chooseImport() }

@@ -595,6 +595,63 @@ final class AutoRectangleTests: XCTestCase {
         XCTAssertEqual(evidence(auto), 3.8, accuracy: 0.2, "the model knows what the log holds")
     }
 
+    // MARK: - The data
+
+    func testTheDataIsWhatTheLearnerHoldsNow() throws {
+        let auto = make()
+        XCTAssertNil(try auto.learningData(), "no learner before the start")
+        XCTAssertTrue(auto.writtenFiles().isEmpty)
+        auto.start()
+        for id in 1...3 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        let data = try XCTUnwrap(try auto.learningData())
+        XCTAssertEqual(data.observations, auto.learner?.log.observations)
+        XCTAssertEqual(data.observations.count, 3)
+        XCTAssertEqual(data.modelId, "decayed-counts")
+        let model = try XCTUnwrap(auto.learner?.model as? DecayedCountModel)
+        XCTAssertEqual(try DecayedCountModel(state: data.state).state, model.state)
+        XCTAssertFalse(model.state.contexts.isEmpty)
+    }
+
+    func testTheFilesAreWrittenBeforeTheyAreShown() throws {
+        let auto = make()
+        auto.start()
+        for id in 1...3 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        XCTAssertLessThan(rest, AutoRectangle.saveDelay)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.logURL.path), "not yet written")
+        XCTAssertEqual(auto.writtenFiles(), [files.logURL, files.stateURL(modelId: "decayed-counts")])
+        XCTAssertEqual(try files.loadLog().observations.count, 3)
+        XCTAssertNotNil(try files.loadState(modelId: "decayed-counts"))
+    }
+
+    func testTheDataCanBeShownWheneverThereIsALearner() throws {
+        let auto = make()
+        auto.start()
+        let model = AutoRectangleSettingsModel(auto: auto, read: { [unowned self] in self.configuration.setting },
+                                               write: { [unowned self] in self.configuration.setting = $0 },
+                                               positions: { nil }, applicationName: { $0 }, center: center)
+        XCTAssertTrue(model.canShowData)
+        model.setting = .off
+        XCTAssertFalse(model.isLearning)
+        XCTAssertTrue(model.canShowData, "what was learned is still held")
+
+        let unread = make()
+        unread.start()
+        XCTAssertFalse(AutoRectangleSettingsModel(auto: unread, read: { .off }, write: { _ in }, positions: { nil },
+                                                  applicationName: { $0 }, center: center).canShowData,
+                       "Off since the start: the files were never read")
+
+        configuration.setting = .learnOnly
+        configuration.modelId = "no-such-model"
+        let blocked = make()
+        blocked.start()
+        let stuck = AutoRectangleSettingsModel(auto: blocked, read: { .learnOnly }, write: { _ in }, positions: { nil },
+                                               applicationName: { $0 }, center: center)
+        XCTAssertNotNil(stuck.problem)
+        XCTAssertFalse(stuck.canShowData)
+    }
+
     func testThereIsNothingToExportOrImportWhileOff() throws {
         configuration.setting = .off
         let auto = make()

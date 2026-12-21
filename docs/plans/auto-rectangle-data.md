@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#10](https://github.com/tomlin256/Rectangle/issues/10).
 
-Status: proposed 2026-12-21; awaiting approval. Nothing touches `snap-modes` or an upstream file: every edit is
+Status: approved 2026-12-21; steps 1 to 3 done. Nothing touches `snap-modes` or an upstream file: every edit is
 in `Rectangle/AutoRectangle/` and `RectangleTests/`.
 
 ## Goal
@@ -48,8 +48,8 @@ model in use. Read-only.
 
 Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a push.
 
-1. **Plan doc.** Commit this file; the issue names its path. Done when pushed.
-2. **The snapshot and the view model.** `AutoRectangle.learningData()`, `revealFiles()`, `LearningDataModel`.
+1. **Plan doc.** Commit this file; the issue names its path. Done 2026-12-21.
+2. Done 2026-12-21, in one checkpoint with step 3. **The snapshot and the view model.** `AutoRectangle.learningData()`, `revealFiles()`, `LearningDataModel`.
    Tests (`AutoRectangleDataTests.swift`):
    - a learner with three recorded observations gives them, the model's id and a state that decodes to what
      the model holds; no learner gives nil;
@@ -64,7 +64,16 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
    - `revealFiles()` writes unwritten observations before it returns the URLs, and both files exist;
    - building the rows for a full log (5,000 observations) with `measure`, the figure written beside this
      step.
-3. **The window and the button.** `LearningDataView`, `LearningDataWindow`, the button in
+
+   As built:
+   - `AutoRectangle.learningData()` throws when the model cannot encode its state, and the window says why.
+   - `revealFiles()` is `writtenFiles()`: it writes both files whether or not a save was pending, so a learner
+     that has seen nothing yet still has files to show.
+   - With the setting Off since launch there is no learner (the files are read only by a setting that
+     learns), so the button is disabled until the setting is changed; a test states it.
+   - Cost: 47 ms to build the rows of a full log, in the Debug build on this Mac (the mean of ten runs,
+     `testRowsOfAFullLogCost`). It is paid when the window opens and on Refresh.
+3. Done 2026-12-21. **The window and the button.** `LearningDataView`, `LearningDataWindow`, the button in
    `AutoRectangleSection`, `canShowData` on `AutoRectangleSettingsModel`. Tests: `canShowData` is false with a
    problem and true with a learner under Off; the window is made once, a second `show()` gives the same window
    and refreshes its model; the window does not release itself on close and reopens; Refresh picks up an

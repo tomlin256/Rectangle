@@ -302,6 +302,34 @@ final class AutoRectangle {
         saveNow()
     }
 
+    /// The learner's observations and its model's state, as they are in memory now.
+    struct LearningData: Equatable {
+        /// The observation log, oldest first.
+        let observations: [PlacementObservation]
+        let modelId: String
+        /// What the model's `encodedState()` gave.
+        let state: Data
+    }
+
+    /// What the learner holds; nil while there is no learner, as before the first start with a setting that
+    /// learns, or while `problem` stands in the way. Throws when the model cannot encode its state.
+    func learningData() throws -> LearningData? {
+        guard let learner else { return nil }
+        return LearningData(observations: learner.log.observations, modelId: learner.model.id,
+                            state: try learner.model.encodedState())
+    }
+
+    /// Writes the files as the learner is now, and gives the observation log's and the model's state's;
+    /// none while there is no learner. A file that could not be written is reported and left out.
+    func writtenFiles() -> [URL] {
+        guard let learner, let files else { return [] }
+        pendingSave = UUID()
+        saveNow()
+        return [files.logURL, files.stateURL(modelId: learner.model.id)].filter {
+            FileManager.default.fileExists(atPath: $0.path)
+        }
+    }
+
     /// The name the Finder shows for the application with `bundleId`, or the identifier when the
     /// application is not found.
     static func applicationName(bundleId: String) -> String {

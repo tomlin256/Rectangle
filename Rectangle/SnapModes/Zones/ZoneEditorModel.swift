@@ -26,9 +26,18 @@ final class ZoneEditorModel {
     private let original: ZoneLayout
 
     private(set) var layout: ZoneLayout {
-        didSet { if layout != oldValue { onChange?() } }
+        didSet {
+            guard layout != oldValue else { return }
+            // An index names another zone once zones are added or removed.
+            if layout.zones.count != oldValue.zones.count { selection = [] }
+            onChange?()
+        }
     }
-    /// Called after each change to `layout`.
+    /// The indexes of the zones picked out for `makeEven`. Empty whenever the number of zones changes.
+    private(set) var selection: Set<Int> = [] {
+        didSet { if selection != oldValue { onChange?() } }
+    }
+    /// Called after each change to `layout` or `selection`.
     var onChange: (() -> Void)?
 
     private var undoStack: [ZoneLayout] = []
@@ -151,6 +160,39 @@ final class ZoneEditorModel {
 
     func merge(_ pair: ZonePair) {
         if let merged = layout.merging(pair) { change(to: merged) }
+    }
+
+    /// Adds the zone at `point` to the selection, or takes it out if it is there. False when `point` is on a
+    /// combine button, on a divider or in no zone, which changes nothing.
+    @discardableResult
+    func toggleSelection(at point: CGPoint) -> Bool {
+        guard draggedDivider == nil, case .zone(let index)? = hit(at: point) else { return false }
+        selection.formSymmetricDifference([index])
+        return true
+    }
+
+    func clearSelection() {
+        selection = []
+    }
+
+    /// The zones `makeEven` acts on: the selected ones, or every zone when none is selected.
+    var zonesToEven: Set<Int> {
+        selection.isEmpty ? Set(layout.zones.indices) : selection
+    }
+
+    /// Whether `makeEven(axis)` would change the layout.
+    func canMakeEven(_ axis: ZoneAxis) -> Bool {
+        draggedDivider == nil && layout.evening(zonesAt: zonesToEven, axis: axis) != nil
+    }
+
+    /// Spaces `zonesToEven` evenly, as `ZoneLayout.evening` does: `.vertical` evens widths, `.horizontal`
+    /// heights. One edit to undo. The selection stays. False when it would change nothing or give a layout
+    /// that is not valid, and while a divider is held.
+    @discardableResult
+    func makeEven(_ axis: ZoneAxis) -> Bool {
+        guard draggedDivider == nil, let evened = layout.evening(zonesAt: zonesToEven, axis: axis) else { return false }
+        change(to: evened)
+        return true
     }
 
     /// The position a split of the zone at `point` would have, and the line it would draw; nil when

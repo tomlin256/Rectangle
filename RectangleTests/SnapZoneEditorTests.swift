@@ -217,6 +217,108 @@ final class ZoneEditorModelTests: XCTestCase {
         XCTAssertEqual(rows.layout, .columns(1), "a pair that is not there changes nothing")
     }
 
+    func testSelectionTogglesZonesOnly() throws {
+        let model = try model(layout: .columns(3))
+        var changes = 0
+        model.onChange = { changes += 1 }
+        XCTAssertEqual(model.selection, [])
+        XCTAssertEqual(model.zonesToEven, [0, 1, 2], "with none selected, every zone")
+
+        XCTAssertTrue(model.toggleSelection(at: CGPoint(x: 100, y: 300)))
+        XCTAssertEqual(model.selection, [0])
+        XCTAssertTrue(model.toggleSelection(at: CGPoint(x: 500, y: 300)))
+        XCTAssertEqual(model.selection, [0, 1])
+        XCTAssertEqual(model.zonesToEven, [0, 1])
+        XCTAssertTrue(model.toggleSelection(at: CGPoint(x: 100, y: 700)))
+        XCTAssertEqual(model.selection, [1], "a second toggle takes the zone out")
+        XCTAssertEqual(changes, 3)
+
+        XCTAssertFalse(model.toggleSelection(at: CGPoint(x: 333, y: 100)), "on a divider")
+        XCTAssertFalse(model.toggleSelection(at: model.mergeButtons[0].center), "on a combine button")
+        XCTAssertFalse(model.toggleSelection(at: CGPoint(x: 2000, y: 100)), "outside the display")
+        XCTAssertEqual(model.selection, [1])
+        XCTAssertEqual(model.layout, .columns(3), "selecting never edits the layout")
+        XCTAssertFalse(model.canUndo)
+        XCTAssertEqual(changes, 3)
+
+        model.clearSelection()
+        XCTAssertEqual(model.selection, [])
+        XCTAssertEqual(changes, 4)
+        model.clearSelection()
+        XCTAssertEqual(changes, 4, "nothing changed, so nothing to redraw")
+    }
+
+    func testMakeEvenActsOnTheSelectionOrOnEveryZone() throws {
+        let uneven = ZoneLayout(zones: [zone(0, 0, 2000, 10000), zone(2000, 0, 5000, 10000), zone(5000, 0, 10000, 10000)])
+        let model = try model(layout: uneven)
+        XCTAssertTrue(model.canMakeEven(.vertical))
+        XCTAssertFalse(model.canMakeEven(.horizontal))
+        XCTAssertFalse(model.makeEven(.horizontal))
+        XCTAssertFalse(model.canUndo, "a refused edit leaves nothing to undo")
+
+        XCTAssertTrue(model.makeEven(.vertical))
+        XCTAssertEqual(model.layout, .columns(3))
+        XCTAssertFalse(model.canMakeEven(.vertical), "already even")
+        XCTAssertFalse(model.makeEven(.vertical))
+        model.undo()
+        XCTAssertEqual(model.layout, uneven, "one edit to undo")
+        XCTAssertFalse(model.canUndo)
+
+        model.toggleSelection(at: CGPoint(x: 100, y: 300))
+        model.toggleSelection(at: CGPoint(x: 300, y: 300))
+        XCTAssertEqual(model.selection, [0, 1])
+        XCTAssertTrue(model.makeEven(.vertical))
+        XCTAssertEqual(model.layout.zones.map(\.maxX), [2500, 5000, 10000], "the third zone is not selected and keeps its size")
+        XCTAssertEqual(model.selection, [0, 1], "the selection stays, to even the other way next")
+        XCTAssertTrue(model.isDirty)
+        try model.save()
+        XCTAssertEqual(store.layout(forDisplay: "E", isLandscape: true).zones.map(\.maxX), [2500, 5000, 10000])
+
+        // Nothing is selected or made even while a divider is held.
+        model.clearSelection()
+        model.mouseDown(at: CGPoint(x: 250, y: 100))
+        XCTAssertNotNil(model.draggedDivider)
+        XCTAssertFalse(model.canMakeEven(.vertical))
+        XCTAssertFalse(model.makeEven(.vertical))
+        XCTAssertFalse(model.toggleSelection(at: CGPoint(x: 100, y: 300)))
+        model.mouseUp(at: CGPoint(x: 250, y: 100), horizontal: false, snap: false)
+        XCTAssertTrue(model.canMakeEven(.vertical))
+        XCTAssertEqual(model.selection, [])
+    }
+
+    func testSelectionEmptiesWhenTheNumberOfZonesChanges() throws {
+        let model = try model(layout: .columns(3))
+        func select() {
+            model.clearSelection()
+            model.toggleSelection(at: CGPoint(x: 100, y: 300))
+            model.toggleSelection(at: CGPoint(x: 900, y: 300))
+        }
+        select()
+        XCTAssertEqual(model.selection, [0, model.layout.zones.count - 1])
+
+        drag(model, from: CGPoint(x: 333, y: 100), to: CGPoint(x: 400, y: 100), snap: false)
+        XCTAssertEqual(model.layout.zones[0].maxX, 4000)
+        XCTAssertEqual(model.selection, [0, 2], "a moved divider leaves each zone its index")
+        model.undo()
+        XCTAssertEqual(model.selection, [0, 2], "and so does undoing the move")
+
+        click(model, at: CGPoint(x: 500, y: 300))
+        XCTAssertEqual(model.layout.zones.count, 4)
+        XCTAssertEqual(model.selection, [], "a split")
+        select()
+        model.merge(ZonePair(first: 1, second: 2))
+        XCTAssertEqual(model.layout.zones.count, 3)
+        XCTAssertEqual(model.selection, [], "a combine")
+        select()
+        model.undo()
+        XCTAssertEqual(model.layout.zones.count, 4)
+        XCTAssertEqual(model.selection, [], "an undo that brings a zone back")
+        select()
+        model.reset()
+        XCTAssertEqual(model.layout, .columns(2))
+        XCTAssertEqual(model.selection, [], "a reset to fewer zones")
+    }
+
     func testUndoRestoresEachEdit() throws {
         let model = try model()
         var history = [model.layout]

@@ -9,7 +9,8 @@ extension Defaults {
 
     /// This fork's settings that export and import with the configuration file.
     static let extraArray: [Default] = [cornerSnapAreaBelowMenuBar, snapZoneLayouts, snapPeek, snapPeekModifiers,
-                                        snapPeekHoldDelay]
+                                        snapPeekHoldDelay, autoRectangle, autoRectangleLearningModel,
+                                        autoRectangleLogCapacity]
 
     /// Adds `extraArray` to `array`, once however often it is called. Called at launch before the
     /// configuration file is loaded.

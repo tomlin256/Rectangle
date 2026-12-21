@@ -1,0 +1,198 @@
+/// PlacementObserver.swift
+
+import Cocoa
+
+/// Turns a window that was moved, resized or opened into an observation, once the window is at rest.
+///
+/// Only ordinary windows that can be resized are observed, and none of an ignored application. The same
+/// window at the same place is observed once.
+final class PlacementObserver {
+
+    /// What the observer reads from outside itself.
+    struct Environment {
+        /// The positions there are now; nil when the active snap mode cannot list them.
+        var positions: () -> PositionMap? = { PositionMap.current() }
+        var bundleId: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+        /// The frames of the application's other ordinary windows, in the coordinates of
+        /// `AccessibilityElement.frame`.
+        var siblingFrames: (pid_t, CGWindowID?) -> [CGRect] = PlacementObserver.siblingFrames
+        var isIgnoredApp: (String) -> Bool = { bundleId in
+            Defaults.disabledApps.typedValue?.contains(bundleId) == true
+                || (Defaults.todo.userEnabled && Defaults.todoMode.enabled && Defaults.todoApplication.value == bundleId)
+        }
+        var schedule: (TimeInterval, @escaping () -> Void) -> Void = { delay, body in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: body)
+        }
+        var isPrimaryMouseButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+        var now: () -> Date = { Date() }
+        var ownPid: pid_t = ProcessInfo.processInfo.processIdentifier
+    }
+
+    /// How long a window has to keep its frame to be at rest.
+    static let settleDelay: TimeInterval = 0.3
+    /// How often a window that is still changing is looked at again before it is given up.
+    static let settleAttempts = 12
+    /// How often a held mouse button is waited for before the window is given up.
+    static let mouseWaits = 200
+    /// How long a window that has just opened is left for the user to move, before where it opened counts.
+    static let openGrace: TimeInterval = 20
+    /// How many placements a context remembers.
+    static let recentLimit = 8
+    /// Cap on each Accessibility read of a window, which runs on the main thread.
+    static let probeTimeout: Float = 0.1
+
+    private let environment: Environment
+    private let isLearning: () -> Bool
+    private let record: (PlacementObservation) -> Void
+
+    private(set) var recent: [PlacementContext.Placement] = []
+    /// The latest request to observe each window; an older one that is still waiting gives way to it.
+    private var waiting: [CGWindowID: UUID] = [:]
+    /// Windows that have opened and not been moved since, with what is recorded when their grace ends.
+    private var opened: [CGWindowID: (token: UUID, observation: PlacementObservation)] = [:]
+    private var lastObserved = LastFrames()
+
+    init(environment: Environment = Environment(), isLearning: @escaping () -> Bool,
+         record: @escaping (PlacementObservation) -> Void) {
+        self.environment = environment
+        self.isLearning = isLearning
+        self.record = record
+    }
+
+    /// The user has moved or resized `window`. It is observed where it comes to rest.
+    func windowChanged(_ window: AccessibilityElement) {
+        settle(window, opened: false)
+    }
+
+    /// `window` has just opened. Where it opened is observed unless the user moves it within `openGrace`,
+    /// in which case only where it was moved to is.
+    func windowOpened(_ window: AccessibilityElement) {
+        settle(window, opened: true)
+    }
+
+    /// Forgets the placements that contexts remember of an application.
+    func forget(bundleId: String?) {
+        if let bundleId {
+            recent.removeAll { $0.bundleId == bundleId }
+            opened = opened.filter { $0.value.observation.context.bundleId != bundleId }
+        } else {
+            recent.removeAll()
+            opened.removeAll()
+        }
+    }
+
+    private func settle(_ window: AccessibilityElement, opened: Bool) {
+        guard isLearning() else { return }
+        let token = UUID()
+        let windowId = window.getWindowId()
+        if let windowId { waiting[windowId] = token }
+        wait(for: window, windowId: windowId, token: token, opened: opened, lastFrame: nil, attempt: 0, mouseWait: 0)
+    }
+
+    private func wait(for window: AccessibilityElement, windowId: CGWindowID?, token: UUID, opened: Bool,
+                      lastFrame: CGRect?, attempt: Int, mouseWait: Int) {
+        environment.schedule(Self.settleDelay) { [weak self] in
+            guard let self else { return }
+            if let windowId, self.waiting[windowId] != token { return }
+            func giveUp() {
+                if let windowId { self.waiting.removeValue(forKey: windowId) }
+            }
+            // A held button is a drag that is not over, as after Escape.
+            if self.environment.isPrimaryMouseButtonDown() {
+                guard mouseWait < Self.mouseWaits else { return giveUp() }
+                return self.wait(for: window, windowId: windowId, token: token, opened: opened, lastFrame: nil,
+                                 attempt: attempt, mouseWait: mouseWait + 1)
+            }
+            window.setMessagingTimeout(Self.probeTimeout)
+            let frame = window.frame
+            window.setMessagingTimeout(0)
+            guard !frame.isNull else { return giveUp() }
+            guard frame == lastFrame else {
+                guard attempt < Self.settleAttempts else { return giveUp() }
+                return self.wait(for: window, windowId: windowId, token: token, opened: opened, lastFrame: frame,
+                                 attempt: attempt + 1, mouseWait: mouseWait)
+            }
+            giveUp()
+            self.observe(window, windowId: windowId, frame: frame, opened: opened)
+        }
+    }
+
+    private func observe(_ window: AccessibilityElement, windowId: CGWindowID?, frame: CGRect, opened wasOpened: Bool) {
+        guard isLearning(), let pid = window.pid else { return }
+        window.setMessagingTimeout(Self.probeTimeout)
+        let candidate = NewWindowActionPolicy.Candidate(pid: pid, bundleIdentifier: environment.bundleId(pid),
+                                                        windowId: windowId, isStandardWindow: window.isStandardWindow,
+                                                        isSheet: window.isSheet, isMinimized: window.isMinimized,
+                                                        isFullScreen: window.isFullScreen, hasFrame: true)
+        let resizable = window.isResizable()
+        window.setMessagingTimeout(0)
+        guard resizable, let bundleId = candidate.bundleIdentifier,
+              NewWindowActionPolicy.shouldApply(candidate, ownPid: environment.ownPid, isIgnoredApp: environment.isIgnoredApp,
+                                                alreadyHandled: { _ in false }),
+              let map = environment.positions() else { return }
+        if let windowId {
+            guard lastObserved[windowId] != frame else { return }
+            lastObserved[windowId] = frame
+        }
+
+        let siblings = environment.siblingFrames(pid, windowId).compactMap { map.restingPosition(of: $0.screenFlipped) }
+        let context = PlacementContext(bundleId: bundleId, arrangement: map.arrangement, siblings: siblings,
+                                       recent: recent, time: environment.now())
+        let observation = PlacementObservation(context: context, positions: map.ids,
+                                               weights: map.weights(of: frame.screenFlipped), kind: .placedByHand)
+        guard wasOpened, let windowId else {
+            if let windowId { opened.removeValue(forKey: windowId) }
+            return commit(observation)
+        }
+        let token = UUID()
+        opened[windowId] = (token, observation)
+        environment.schedule(Self.openGrace) { [weak self] in
+            guard let self, let held = self.opened[windowId], held.token == token else { return }
+            self.opened.removeValue(forKey: windowId)
+            guard self.isLearning() else { return }
+            // What was placed while the window waited comes before it.
+            var observation = held.observation
+            observation.context.recent = self.recent
+            self.commit(observation)
+        }
+    }
+
+    private func commit(_ observation: PlacementObservation) {
+        record(observation)
+        recent.append(PlacementContext.Placement(bundleId: observation.context.bundleId,
+                                                 position: observation.restingPosition()))
+        if recent.count > Self.recentLimit {
+            recent.removeFirst(recent.count - Self.recentLimit)
+        }
+    }
+
+    static func siblingFrames(pid: pid_t, excluding windowId: CGWindowID?) -> [CGRect] {
+        let application = AccessibilityElement(pid)
+        application.setMessagingTimeout(probeTimeout)
+        return (application.windowElements ?? []).compactMap { window in
+            guard window.isStandardWindow == true, window.isMinimized != true,
+                  windowId == nil || window.getWindowId() != windowId else { return nil }
+            let frame = window.frame
+            return frame.isNull ? nil : frame
+        }
+    }
+
+    /// The frame each window was last observed at, bounded so a long session cannot grow it forever.
+    private struct LastFrames {
+        private var frames: [CGWindowID: CGRect] = [:]
+        private var order: [CGWindowID] = []
+        private let limit = 512
+
+        subscript(id: CGWindowID) -> CGRect? {
+            get { frames[id] }
+            set {
+                if frames.updateValue(newValue ?? .null, forKey: id) == nil {
+                    order.append(id)
+                    if order.count > limit {
+                        frames.removeValue(forKey: order.removeFirst())
+                    }
+                }
+            }
+        }
+    }
+}

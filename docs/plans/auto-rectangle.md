@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#6](https://github.com/tomlin256/Rectangle/issues/6).
 
-Status: approved 2026-12-21; in progress, steps 1 and 2 done.
+Status: approved 2026-12-21; in progress, steps 1 to 3 done.
 
 ## Goal
 
@@ -106,9 +106,28 @@ one (Bayesian over the sequence of placements, say) is a second implementation, 
    round trip, a file of a newer version refused loudly; the log keeps the newest N and forgets an app; a
    replay of the log rebuilds the state the live model had; an unknown model id fails naming it; a second,
    test-only model (always the last position seen) registers, replays and predicts through the same protocol.
-3. The observer (Learn only). Tests: injected drag end, shortcut and new window each record once, to the model
-   and the log, with the context's sequence fields filled; ignored apps, sheets and unresizable windows record
-   nothing.
+3. Done 2026-12-21. The observer (Learn only). Tests: injected drag end, shortcut and new window each record
+   once, to the model and the log, with the context's sequence fields filled; ignored apps, sheets and
+   unresizable windows record nothing (`AutoRectangleObserverTests.swift`, `AutoRectangleTests.swift`). As built:
+   - Two additions to the interface, made on `snap-modes` and merged with `--no-ff`: `SnapModes.decorator`
+     wraps the active mode for drags, and `SnapMode.windowResized` tells a mode that the mouse let go of a
+     window it resized. `dragEnded` does not fire for a resize (the self-review's assumption was wrong), so
+     the second is the resize observation. `AutoRectangleSnapMode` is the decorator; step 5 adds its targets.
+   - `PlacementObserver` waits until a window has kept its frame for 0.3 s with the mouse up, then records it.
+     The same window at the same frame is recorded once.
+   - A window that has just opened is held for 20 s. If the user moves it in that time only the move is
+     recorded; otherwise where it opened is. Counting both would cap a habit of moving every new window at
+     a probability of one half, under the threshold for ever.
+   - New windows are found by a second `NewWindowActionManager` whose `execute` hands the window to the
+     observer and runs no action. A shortcut is seen through `windowActionWillExecute`, except for the
+     sources `dragToSnap` and `newWindow`, which the drag's release and the opening already record.
+   - A position's id is qualified by its display's place in the arrangement (`0/leftHalf`), and an
+     arrangement is named by a 12-digit hash of the displays' UUIDs and frames (`PositionMap.swift`).
+   - `AutoRectangle` reads and writes the files (5 s after an observation, and on stop and quit) and holds
+     the one `problem` that stops learning: a file of a newer version, an unreadable file, or an unknown
+     model id. It is reported once and the files are left as they are.
+   - Settings: `autoRectangle` (0 Off, 1 Learn only, 2 Ask, 3 Always), `autoRectangleLearningModel`,
+     `autoRectangleLogCapacity`; all three in the settings editor and the configuration export.
 4. Placement at open (Always). Tests: injected creation observer and clock; below threshold nothing moves.
 5. The drag decorator. Tests: inner target wins; prediction offered only when heading to it; `target(at:)`
    cost measured with `measure` and written beside the step.

@@ -56,6 +56,10 @@ final class PlacementLearner {
         model.predictions(for: context, among: positions)
     }
 
+    func setLogCapacity(_ capacity: Int) {
+        log.capacity = capacity
+    }
+
     func forget(bundleId: String) {
         model.forget(bundleId: bundleId)
         log.forget(bundleId: bundleId)

@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#8](https://github.com/tomlin256/Rectangle/issues/8).
 
-Status: approved 2026-12-21, in progress. Nothing touches `snap-modes` or an upstream file: every edit is in
+Status: approved 2026-12-21; implemented and installed 2026-12-21; the check by hand is left for Rob. Nothing touches `snap-modes` or an upstream file: every edit is in
 `Rectangle/SnapModes/Zones/` and `RectangleTests/`.
 
 ## Goal
@@ -27,7 +27,7 @@ Heights Even" for them. With nothing selected the menu acts on every zone of tha
   or reset of one), since indexes then name other zones. Selected zones draw with a stronger fill and border.
 - **Menu.** Right-click or Control-click anywhere in the view: "Make Widths Even", "Make Heights Even", a
   separator, "Clear Selection" (disabled when empty). Each even item is one `change(to:)`, so one Undo step.
-  The hint line gains "Option-click to select, right-click to make even."
+  A second hint line reads "Option-click to select zones. Right-click to make widths or heights even."
 - A zone that spans two intervals (an L of chosen zones) gets even grid lines, not equal zones; that is the rule
   above applied as written, and the plan states it rather than refusing it.
 
@@ -64,3 +64,26 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
 - Risk: "even" surprises on an L-shaped selection. The menu item stays enabled and Undo is one step; a stricter
   rule (refuse unless each chosen zone spans one interval) is a one-line guard if you prefer it.
 - Not in scope: a keyboard shortcut for the two commands, rubber-band selection, "even both ways" as one item.
+
+## Outcome
+
+Steps 1 to 4 are done as planned, each with the gate passing (983 tests at the last), and the build is installed.
+
+- `ZoneLayout.evening(zonesAt:axis:)`, with 6 tests in `ZoneLayoutEditingTests`, one of them a walk of 400 random
+  splits, combines and evenings.
+- `ZoneEditorModel`: `selection`, `toggleSelection(at:)`, `clearSelection()`, `zonesToEven`, `canMakeEven(_:)`,
+  `makeEven(_:)`, with 3 tests in `ZoneEditorModelTests`. None of them acts while a divider is held.
+- `ZoneEditorView`: `menu(for:)`, Option-click, Control-click through `showMenu`, the stronger drawing of a
+  selected zone and the second hint line, tested in `testEditorViewTurnsEventsIntoEdits`.
+
+Deviations:
+
+- The hint is a second line under the first, since one line with both would be wider than a small display.
+- The menu's titles are the same with and without a selection.
+
+Left for Rob, by hand on the installed build, before the issue is closed:
+
+- Option-click two or three zones, right-click, "Make Widths Even": the edges move, one Undo puts them back, Done
+  saves and the layout is there when the editor opens again.
+- The menu opens above the editor's window, not behind it.
+- Control-click opens the menu once, and the zone under it is not split.

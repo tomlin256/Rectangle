@@ -695,6 +695,63 @@ final class ZoneEditingEntryTests: XCTestCase {
         // Command+Z undoes, Return is Done, Escape is Cancel.
         view.keyDown(with: try keyPress(6, .command))
         XCTAssertEqual(model.layout.zones[0].maxX, 2000)
+
+        // Option-click selects the zone and does not split it. The zones across the bottom end at 20%, 50% and 100%.
+        func alpha(_ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            // A bitmap's rows count down from the top.
+            return try XCTUnwrap(bitmap.colorAt(x: Int(CGFloat(bitmap.pixelsWide) * x), y: Int(CGFloat(bitmap.pixelsHigh) * (1 - y)))).alphaComponent
+        }
+        let plain = try alpha(0.1, 0.15)
+        let before = model.layout
+        view.mouseDown(with: try mouse(.leftMouseDown, size.width * 0.1, size.height * 0.15, .option))
+        view.mouseUp(with: try mouse(.leftMouseUp, size.width * 0.1, size.height * 0.15, .option))
+        XCTAssertEqual(model.layout, before)
+        XCTAssertEqual(model.selection, [0])
+        XCTAssertGreaterThan(try alpha(0.1, 0.15), plain + 0.1, "a selected zone is drawn stronger")
+        XCTAssertEqual(try alpha(0.3, 0.15), plain, accuracy: 0.02, "and its neighbour as before")
+        view.mouseDown(with: try mouse(.leftMouseDown, size.width * 0.3, size.height * 0.15, .option))
+        view.mouseUp(with: try mouse(.leftMouseUp, size.width * 0.3, size.height * 0.15, .option))
+        XCTAssertEqual(model.selection, [0, 1])
+
+        // The menu: widths of the two can be made even, their heights cannot, and there is a selection to clear.
+        func items() throws -> [NSMenuItem] {
+            try XCTUnwrap(view.menu(for: try mouse(.rightMouseDown, size.width * 0.1, size.height * 0.15))).items
+        }
+        XCTAssertEqual(try items().map(\.title), ["Make Widths Even", "Make Heights Even", "", "Clear Selection"])
+        XCTAssertEqual(try items().map(\.isEnabled), [true, false, false, true], "the third is the separator")
+        XCTAssertTrue(try items()[2].isSeparatorItem)
+        func perform(_ index: Int) throws {
+            let item = try items()[index]
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        }
+        try perform(1)
+        XCTAssertEqual(model.layout, before, "a disabled item's action changes nothing")
+        try perform(0)
+        XCTAssertEqual(model.layout.zones.map(\.maxX), [2500, 5000, 10000, 10000], "the edge between the two, half way")
+        XCTAssertEqual(try items().map(\.isEnabled), [false, false, false, true])
+        try perform(3)
+        XCTAssertEqual(model.selection, [])
+        // With none selected the menu acts on every zone: three steps across, two down.
+        XCTAssertEqual(try items().map(\.isEnabled), [true, true, false, false])
+        try perform(0)
+        XCTAssertEqual(model.layout.zones.map(\.maxX), [3333, 6666, 10000, 10000])
+        try perform(1)
+        XCTAssertEqual(model.layout.zones.map(\.maxY), [10000, 10000, 5000, 10000])
+        view.keyDown(with: try keyPress(6, .command))
+        view.keyDown(with: try keyPress(6, .command))
+        view.keyDown(with: try keyPress(6, .command))
+        XCTAssertEqual(model.layout, before, "each item was one edit to undo")
+
+        // Control-click shows the same menu and is no click on the zone.
+        var shown: [NSMenu] = []
+        view.showMenu = { menu, _, _ in shown.append(menu) }
+        view.mouseDown(with: try mouse(.leftMouseDown, size.width * 0.1, size.height * 0.15, .control))
+        view.mouseUp(with: try mouse(.leftMouseUp, size.width * 0.1, size.height * 0.15, .control))
+        XCTAssertEqual(shown.map { $0.items.map(\.title) }, [["Make Widths Even", "Make Heights Even", "", "Clear Selection"]])
+        XCTAssertEqual(model.layout, before)
+        XCTAssertEqual(model.selection, [])
         view.keyDown(with: try keyPress(36))
         view.keyDown(with: try keyPress(76))
         XCTAssertEqual(done, 2)

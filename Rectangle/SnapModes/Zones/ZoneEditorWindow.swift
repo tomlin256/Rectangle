@@ -9,6 +9,10 @@ final class ZoneEditorView: NSView {
     let screenFrame: CGRect
     var onDone: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// Shows the menu of a Control-click. A right-click's menu is shown by AppKit, from `menu(for:)`.
+    var showMenu: (NSMenu, NSEvent, NSView) -> Void = { menu, event, view in
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
 
     private var hover: CGPoint?
     private var tracking: NSTrackingArea?
@@ -45,8 +49,11 @@ final class ZoneEditorView: NSView {
 
     private func buildToolbar() {
         let hint = NSTextField(labelWithString: String(localized: "Drag an edge to resize. Click to split, Shift-click to split across. Click ⊕ to combine."))
-        hint.textColor = .white
-        hint.font = .systemFont(ofSize: 12)
+        let selectionHint = NSTextField(labelWithString: String(localized: "Option-click to select zones. Right-click to make widths or heights even."))
+        for label in [hint, selectionHint] {
+            label.textColor = .white
+            label.font = .systemFont(ofSize: 12)
+        }
         undoButton.target = self
         undoButton.action = #selector(undo(_:))
         let reset = NSButton(title: String(localized: "Reset"), target: self, action: #selector(reset(_:)))
@@ -61,6 +68,7 @@ final class ZoneEditorView: NSView {
         toolbar.spacing = 8
         toolbar.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
         toolbar.addArrangedSubview(hint)
+        toolbar.addArrangedSubview(selectionHint)
         toolbar.addArrangedSubview(buttons)
         toolbar.wantsLayer = true
         toolbar.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.7).cgColor
@@ -84,6 +92,29 @@ final class ZoneEditorView: NSView {
     @objc private func reset(_ sender: Any?) { model.reset() }
     @objc private func cancel(_ sender: Any?) { onCancel?() }
     @objc private func done(_ sender: Any?) { onDone?() }
+    @objc private func makeWidthsEven(_ sender: Any?) { model.makeEven(.vertical) }
+    @objc private func makeHeightsEven(_ sender: Any?) { model.makeEven(.horizontal) }
+    @objc private func clearSelection(_ sender: Any?) { model.clearSelection() }
+
+    // MARK: - Menu
+
+    /// The menu of a right-click or Control-click anywhere in the view: the two ways to make the selected
+    /// zones even, or every zone when none is selected, each enabled when it would change the layout.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: Selector, enabled: Bool) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        add(String(localized: "Make Widths Even"), #selector(makeWidthsEven(_:)), enabled: model.canMakeEven(.vertical))
+        add(String(localized: "Make Heights Even"), #selector(makeHeightsEven(_:)), enabled: model.canMakeEven(.horizontal))
+        menu.addItem(.separator())
+        add(String(localized: "Clear Selection"), #selector(clearSelection(_:)), enabled: !model.selection.isEmpty)
+        return menu
+    }
 
     // MARK: - Mouse and keys
 
@@ -111,7 +142,13 @@ final class ZoneEditorView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        model.mouseDown(at: screenPoint(event))
+        if event.modifierFlags.contains(.control) {
+            if let menu = menu(for: event) { showMenu(menu, event, self) }
+        } else if event.modifierFlags.contains(.option) {
+            model.toggleSelection(at: screenPoint(event))
+        } else {
+            model.mouseDown(at: screenPoint(event))
+        }
         needsDisplay = true
     }
 
@@ -160,11 +197,12 @@ final class ZoneEditorView: NSView {
         let labels = model.zoneLabels
         for (index, frame) in model.zoneFrames.enumerated() {
             let rect = viewRect(frame).insetBy(dx: 3, dy: 3)
+            let selected = model.selection.contains(index)
             let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-            NSColor.controlAccentColor.withAlphaComponent(0.25).setFill()
+            NSColor.controlAccentColor.withAlphaComponent(selected ? 0.6 : 0.25).setFill()
             path.fill()
-            NSColor.white.withAlphaComponent(0.8).setStroke()
-            path.lineWidth = 1.5
+            NSColor.white.withAlphaComponent(selected ? 1 : 0.8).setStroke()
+            path.lineWidth = selected ? 4 : 1.5
             path.stroke()
             drawLabel(labels[index], in: rect)
         }

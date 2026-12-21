@@ -17,7 +17,8 @@ Status: drafted 2026-12-21; awaiting approval.
 ## Design
 
 - **A layer, not a third mode.** It learns the positions of whichever mode is active (Rectangle or Zone), so it
-  wraps the active mode instead of replacing it. Decision for you: this, or a mode of its own in the picker.
+  wraps the active mode instead of replacing it. It is not in the mode picker and has no `SnapMode` id of its
+  own. Decided 2026-12-21, over a mode of its own in the picker.
 - **Positions come from the interface.** `SnapMode` only answers "target at this cursor"; nothing lists the
   positions. Add a capability protocol in `Rectangle/SnapModes/`, `SnapModePositions`:
   `positions(on: NSScreen) -> [SnapPosition]`, each with a stable `id`, a `frame` and the `SnapTarget` that

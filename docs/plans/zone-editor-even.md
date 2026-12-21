@@ -2,8 +2,8 @@
 
 Closes [tomlin256/Rectangle#8](https://github.com/tomlin256/Rectangle/issues/8).
 
-Status: approved 2026-12-21; implemented and installed 2026-12-21; the check by hand is left for Rob. Nothing touches `snap-modes` or an upstream file: every edit is in
-`Rectangle/SnapModes/Zones/` and `RectangleTests/`.
+Status: approved 2026-12-21; implemented, installed and checked by hand 2026-12-21; closed. Nothing touches
+`snap-modes` or an upstream file: every edit is in `Rectangle/SnapModes/Zones/` and `RectangleTests/`.
 
 ## Goal
 

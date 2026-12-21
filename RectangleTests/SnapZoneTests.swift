@@ -1008,6 +1008,44 @@ final class ZoneSnapModeTests: XCTestCase {
         XCTAssertEqual(presenter.hides, 1, "a drag ends once")
     }
 
+    private func flagsEvent(_ flags: CGEventFlags) throws -> NSEvent {
+        let cgEvent = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: true))
+        cgEvent.type = .flagsChanged
+        cgEvent.flags = flags
+        return try XCTUnwrap(NSEvent(cgEvent: cgEvent))
+    }
+
+    func testZonePeekEmptyWhileSkipHeld() throws {
+        let mode = mode()
+        heldModifiers = .shift
+        XCTAssertEqual(mode.peekContents(cursor: .zero, snapping: peekSnapping).count, 2,
+                       "with no drag the key means nothing to the peek")
+
+        heldModifiers = []
+        mode.dragBegan(drag)
+        XCTAssertEqual(presenter.shows.last?.count, 2)
+        // Shift goes down with the mouse still: the zones go at once.
+        heldModifiers = .shift
+        peek.handle(event: try flagsEvent(.maskShift))
+        XCTAssertEqual(presenter.shows.count, 2)
+        XCTAssertEqual(presenter.shows.last?.count, 0, "no zones on any display")
+        XCTAssertEqual(presenter.hides, 0, "the peek is still the drag's, to show again")
+        // And come back when it is let go.
+        heldModifiers = []
+        peek.handle(event: try flagsEvent([]))
+        XCTAssertEqual(presenter.shows.count, 3)
+        XCTAssertEqual(presenter.shows.last?.map(\.content), [mode.peekContent(of: left), mode.peekContent(of: right)])
+        mode.dragEnded()
+        XCTAssertEqual(presenter.hides, 1)
+
+        // A drag that starts with the key held shows nothing until it is let go.
+        heldModifiers = .shift
+        mode.dragBegan(drag)
+        XCTAssertEqual(presenter.shows.last?.count, 0)
+        mode.dragEnded()
+        XCTAssertEqual(mode.peekContents(cursor: .zero, snapping: peekSnapping).count, 2, "the drag is over")
+    }
+
     func testDropPlacesWindowInZoneFrame() throws {
         // The real screen, so that the mouse events and the zones agree on where things are.
         let mode = ZoneSnapMode(store: store, gap: { [unowned self] in self.gap }, peek: { [unowned self] in self.peek })

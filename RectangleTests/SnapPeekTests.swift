@@ -381,6 +381,31 @@ final class SnapPeekManagerTests: XCTestCase {
         XCTAssertEqual(presenter.shows.count, 3)
     }
 
+    func testFlagsChangeDuringDragRefreshes() throws {
+        manager.dragBegan(alwaysShow: true)
+        XCTAssertEqual(presenter.shows.count, 1)
+        provider.label = "shift"
+        manager.handle(event: try flagsEvent(.maskShift))
+        XCTAssertEqual(presenter.shows.count, 2, "the mode is asked again when a key goes down")
+        XCTAssertEqual(presenter.shows.last?.first?.content.areas.first?.title, "shift")
+        XCTAssertEqual(provider.willShow, 2)
+        manager.handle(event: try flagsEvent([]))
+        XCTAssertEqual(presenter.shows.count, 3, "and when it comes up")
+        manager.dragEnded()
+        manager.handle(event: try flagsEvent(.maskShift))
+        XCTAssertEqual(presenter.shows.count, 3, "not once the drag is over")
+        manager.handle(event: try flagsEvent([]))
+
+        // A drag that shows only by the peek's keys is presented once when they go down.
+        manager.dragBegan(alwaysShow: false)
+        manager.handle(event: try flagsEvent([.maskControl, .maskAlternate]))
+        XCTAssertEqual(presenter.shows.count, 4)
+        manager.handle(event: try flagsEvent([.maskControl, .maskAlternate, .maskShift]))
+        XCTAssertEqual(presenter.hides, 2, "an inexact set takes it down")
+        XCTAssertEqual(presenter.shows.count, 4, "and nothing is shown again once it is down")
+        manager.dragEnded()
+    }
+
     func testDragsShowAndRefreshReshows() {
         manager.dragBegan(alwaysShow: false)
         XCTAssertTrue(presenter.shows.isEmpty)

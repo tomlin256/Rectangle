@@ -127,7 +127,11 @@ final class SnapPeekManager: SnapPeekDragListening {
 
     func handle(event: NSEvent) {
         switch event.type {
-        case .flagsChanged: handle(.flags(event.modifierFlags))
+        case .flagsChanged:
+            let shownForDrag = dragging && trigger.isShown
+            handle(.flags(event.modifierFlags))
+            // What a mode shows for a drag can depend on the keys held.
+            if shownForDrag { refresh() }
         case .keyDown: handle(.keyDown)
         case .leftMouseDown, .rightMouseDown:
             // A click on the peek's own Edit button is the button's, and must find it still there.

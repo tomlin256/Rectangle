@@ -47,6 +47,7 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
     private let editor: () -> ZoneEditing
     private let modifiers: () -> NSEvent.ModifierFlags
     private let skipModifiers: () -> NSEvent.ModifierFlags
+    private var dragging = false
 
     init(store: ZoneStore = .shared,
          displays: @escaping () -> [Display] = { NSScreen.screens.map(Display.init) },
@@ -123,15 +124,19 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
         })
     }
 
+    /// Every display's zones; nothing while a drag has no target because the skip keys are held.
     func peekContents(cursor: CGPoint, snapping: SnappingManager) -> [(screen: NSScreen, content: SnapPeekContent)] {
-        displays().map { ($0.screen, peekContent(of: $0)) }
+        if dragging, isSkipHeld { return [] }
+        return displays().map { ($0.screen, peekContent(of: $0)) }
     }
 
     func dragBegan(_ drag: SnapDrag) {
+        dragging = true
         peek().dragBegan(alwaysShow: true)
     }
 
     func dragEnded() {
+        dragging = false
         peek().dragEnded()
     }
 }

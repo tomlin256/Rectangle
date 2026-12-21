@@ -281,6 +281,11 @@ unless a step names another file.
   split tree expresses stays valid and its dividers move), `testRandomEditsStayValid` (a fixed-seed sequence of 500
   operations, `validate()` after each).
 - Done: the tests pass.
+- Outcome: done, with the eight tests in `ZoneLayoutEditingTests`. The operations return a new layout and are
+  named for that: `moving(_:to:)`, `splitting(zoneAt:axis:at:)`, `mergeablePairs()` and `merging(_:)`, with
+  `range(of:)` giving how far a divider can go. Two lines that cross are one divider each, running through the
+  crossing, so moving one moves all four zones round it. The random walk made over 50 moves, 20 splits and 20
+  merges and reached layouts of more than five zones.
 
 ### Step 4: zone store and settings
 

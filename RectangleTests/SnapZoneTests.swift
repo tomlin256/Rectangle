@@ -148,3 +148,250 @@ final class ZoneLayoutTests: XCTestCase {
         XCTAssertEqual(roundTripped, byDisplay)
     }
 }
+
+final class ZoneLayoutEditingTests: XCTestCase {
+
+    private func zone(_ minX: Int, _ minY: Int, _ maxX: Int, _ maxY: Int) -> Zone {
+        Zone(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+    }
+
+    private func divider(_ axis: ZoneAxis, _ position: Int, _ start: Int, _ end: Int) -> ZoneDivider {
+        ZoneDivider(axis: axis, position: position, start: start, end: end)
+    }
+
+    /// Two columns over two rows, the lines meeting in a cross.
+    private var grid: ZoneLayout {
+        ZoneLayout(zones: [zone(0, 0, 5000, 5000), zone(5000, 0, 10000, 5000),
+                           zone(0, 5000, 5000, 10000), zone(5000, 5000, 10000, 10000)])
+    }
+
+    /// Two rows, the top one cut at 4000 and the bottom one at 6000.
+    private var offsetRows: ZoneLayout {
+        ZoneLayout(zones: [zone(0, 0, 4000, 5000), zone(4000, 0, 10000, 5000),
+                           zone(0, 5000, 6000, 10000), zone(6000, 5000, 10000, 10000)])
+    }
+
+    /// Four zones turning round a fifth in the middle: a layout that no sequence of splits gives.
+    private func pinwheel() throws -> ZoneLayout {
+        let cuts = [0, 3000, 7000, 10000]
+        var layout = ZoneLayout(zones: (0..<3).flatMap { row in
+            (0..<3).map { self.zone(cuts[$0], cuts[row], cuts[$0 + 1], cuts[row + 1]) }
+        })
+        let joins = [(zone(0, 0, 3000, 3000), zone(3000, 0, 7000, 3000)),            // top
+                     (zone(7000, 0, 10000, 3000), zone(7000, 3000, 10000, 7000)),    // right
+                     (zone(3000, 7000, 7000, 10000), zone(7000, 7000, 10000, 10000)),// bottom
+                     (zone(0, 3000, 3000, 7000), zone(0, 7000, 3000, 10000))]        // left
+        for (first, second) in joins {
+            let pair = ZonePair(first: try XCTUnwrap(layout.zones.firstIndex(of: first)),
+                                second: try XCTUnwrap(layout.zones.firstIndex(of: second)))
+            layout = try XCTUnwrap(layout.merging(pair))
+        }
+        return layout
+    }
+
+    func testDividersOfGridAndOfOffsetRows() {
+        XCTAssertEqual(ZoneLayout.columns(1).dividers(), [])
+        XCTAssertEqual(ZoneLayout.columns(3).dividers(),
+                       [divider(.vertical, 3333, 0, 10000), divider(.vertical, 6666, 0, 10000)])
+        XCTAssertEqual(ZoneLayout.rows(2).dividers(), [divider(.horizontal, 5000, 0, 10000)])
+        // Lines that cross run on through the crossing.
+        XCTAssertEqual(grid.dividers(), [divider(.vertical, 5000, 0, 10000), divider(.horizontal, 5000, 0, 10000)])
+        // A line stops where a zone lies across it.
+        XCTAssertEqual(offsetRows.dividers(),
+                       [divider(.vertical, 4000, 0, 5000), divider(.vertical, 6000, 5000, 10000),
+                        divider(.horizontal, 5000, 0, 10000)])
+        // Two runs on one line, apart from each other.
+        let apart = ZoneLayout(zones: [zone(0, 0, 5000, 3000), zone(5000, 0, 10000, 3000), zone(0, 3000, 10000, 7000),
+                                       zone(0, 7000, 5000, 10000), zone(5000, 7000, 10000, 10000)])
+        XCTAssertNoThrow(try apart.validate())
+        XCTAssertEqual(apart.dividers().filter { $0.axis == .vertical },
+                       [divider(.vertical, 5000, 0, 3000), divider(.vertical, 5000, 7000, 10000)])
+    }
+
+    func testMoveClampsAtMinimum() throws {
+        let layout = ZoneLayout.columns(3)
+        let first = divider(.vertical, 3333, 0, 10000)
+        XCTAssertEqual(layout.range(of: first), 500...6166, "up to the least width of the middle column")
+        XCTAssertEqual(layout.moving(first, to: 2000).layout.zones.map(\.maxX), [2000, 6666, 10000])
+        XCTAssertEqual(layout.moving(first, to: 2000).divider, divider(.vertical, 2000, 0, 10000))
+        XCTAssertEqual(layout.moving(first, to: -400).layout.zones[0], zone(0, 0, 500, 10000))
+        XCTAssertEqual(layout.moving(first, to: 9999).layout.zones[1], zone(6166, 0, 6666, 10000))
+        XCTAssertEqual(layout.moving(first, to: 9999).divider.position, 6166)
+        XCTAssertEqual(layout.moving(first, to: 3333).layout, layout)
+        for position in [-400, 500, 2000, 6166, 9999] {
+            XCTAssertNoThrow(try layout.moving(first, to: position).layout.validate(), "to \(position)")
+        }
+
+        // A divider this layout does not have moves nothing.
+        let stranger = divider(.vertical, 4000, 0, 10000)
+        XCTAssertNil(layout.range(of: stranger))
+        XCTAssertEqual(layout.moving(stranger, to: 2000).layout, layout)
+        XCTAssertEqual(layout.moving(stranger, to: 2000).divider, stranger)
+
+        // Zones already at the least width leave the divider nowhere to go.
+        let tight = ZoneLayout(zones: [zone(0, 0, 500, 10000), zone(500, 0, 1000, 10000), zone(1000, 0, 10000, 10000)])
+        XCTAssertEqual(tight.range(of: divider(.vertical, 500, 0, 10000)), 500...500)
+        XCTAssertEqual(tight.moving(divider(.vertical, 500, 0, 10000), to: 300).layout, tight)
+    }
+
+    func testMoveCarriesEveryZoneOnTheDivider() throws {
+        // The line through the cross moves all four zones.
+        let moved = grid.moving(divider(.vertical, 5000, 0, 10000), to: 6500)
+        XCTAssertEqual(moved.layout.zones, [zone(0, 0, 6500, 5000), zone(6500, 0, 10000, 5000),
+                                            zone(0, 5000, 6500, 10000), zone(6500, 5000, 10000, 10000)])
+        XCTAssertNoThrow(try moved.layout.validate())
+        XCTAssertEqual(grid.moving(divider(.horizontal, 5000, 0, 10000), to: 2500).layout.zones.map(\.minY), [0, 0, 2500, 2500])
+
+        // A divider that stops at a zone moves only its own two.
+        let top = offsetRows.moving(divider(.vertical, 4000, 0, 5000), to: 7000)
+        XCTAssertEqual(top.layout.zones, [zone(0, 0, 7000, 5000), zone(7000, 0, 10000, 5000),
+                                          zone(0, 5000, 6000, 10000), zone(6000, 5000, 10000, 10000)])
+        XCTAssertNoThrow(try top.layout.validate())
+        // The line between the rows is bounded by the nearest edge on each side.
+        XCTAssertEqual(offsetRows.range(of: divider(.horizontal, 5000, 0, 10000)), 500...9500)
+        let rows = offsetRows.moving(divider(.horizontal, 5000, 0, 10000), to: 8000)
+        XCTAssertEqual(rows.layout.zones.map(\.maxY), [8000, 8000, 10000, 10000])
+        XCTAssertNoThrow(try rows.layout.validate())
+        // Moved onto the same line, two dividers become one run.
+        let joined = offsetRows.moving(divider(.vertical, 4000, 0, 5000), to: 6000).layout
+        XCTAssertEqual(joined.dividers().filter { $0.axis == .vertical }, [divider(.vertical, 6000, 0, 10000)])
+    }
+
+    func testSplitBothAxesAndRefusedWhenTooSmall() throws {
+        let layout = ZoneLayout.columns(2)
+        let vertical = try XCTUnwrap(layout.splitting(zoneAt: 1, axis: .vertical, at: 8000))
+        XCTAssertEqual(vertical.zones, [zone(0, 0, 5000, 10000), zone(5000, 0, 8000, 10000), zone(8000, 0, 10000, 10000)])
+        XCTAssertNoThrow(try vertical.validate())
+        let horizontal = try XCTUnwrap(layout.splitting(zoneAt: 0, axis: .horizontal, at: 2500))
+        XCTAssertEqual(horizontal.zones, [zone(0, 0, 5000, 2500), zone(0, 2500, 5000, 10000), zone(5000, 0, 10000, 10000)])
+        XCTAssertNoThrow(try horizontal.validate())
+
+        XCTAssertNotNil(layout.splitting(zoneAt: 0, axis: .vertical, at: 500), "the least width is allowed")
+        XCTAssertNotNil(layout.splitting(zoneAt: 0, axis: .vertical, at: 4500))
+        XCTAssertNil(layout.splitting(zoneAt: 0, axis: .vertical, at: 499))
+        XCTAssertNil(layout.splitting(zoneAt: 0, axis: .vertical, at: 4501))
+        XCTAssertNil(layout.splitting(zoneAt: 0, axis: .vertical, at: 7000), "outside the zone")
+        XCTAssertNil(layout.splitting(zoneAt: 0, axis: .vertical, at: 0))
+        XCTAssertNil(layout.splitting(zoneAt: 2, axis: .vertical, at: 5000), "no such zone")
+        XCTAssertNil(layout.splitting(zoneAt: -1, axis: .horizontal, at: 5000))
+        let thin = ZoneLayout(zones: [zone(0, 0, 900, 10000), zone(900, 0, 10000, 10000)])
+        XCTAssertNil(thin.splitting(zoneAt: 0, axis: .vertical, at: 450), "too narrow to cut anywhere")
+        XCTAssertNotNil(thin.splitting(zoneAt: 0, axis: .horizontal, at: 5000))
+    }
+
+    func testMergeablePairsNeedAWholeSharedEdge() throws {
+        XCTAssertEqual(ZoneLayout.columns(1).mergeablePairs(), [])
+        XCTAssertEqual(ZoneLayout.columns(3).mergeablePairs(), [ZonePair(first: 0, second: 1), ZonePair(first: 1, second: 2)])
+        XCTAssertEqual(grid.mergeablePairs(), [ZonePair(first: 0, second: 1), ZonePair(first: 0, second: 2),
+                                               ZonePair(first: 1, second: 3), ZonePair(first: 2, second: 3)],
+                       "neighbours, never the diagonal")
+        // The rows meet along part of an edge only, so only the zones within a row combine.
+        XCTAssertEqual(offsetRows.mergeablePairs(), [ZonePair(first: 0, second: 1), ZonePair(first: 2, second: 3)])
+
+        XCTAssertEqual(try XCTUnwrap(grid.merging(ZonePair(first: 0, second: 2))).zones,
+                       [zone(0, 0, 5000, 10000), zone(5000, 0, 10000, 5000), zone(5000, 5000, 10000, 10000)])
+        XCTAssertEqual(grid.merging(ZonePair(first: 2, second: 0)), grid.merging(ZonePair(first: 0, second: 2)),
+                       "either order, and the result takes the lower index")
+        XCTAssertNil(grid.merging(ZonePair(first: 0, second: 3)))
+        XCTAssertNil(grid.merging(ZonePair(first: 0, second: 0)))
+        XCTAssertNil(grid.merging(ZonePair(first: 0, second: 4)))
+        XCTAssertNil(offsetRows.merging(ZonePair(first: 0, second: 2)))
+        for pair in grid.mergeablePairs() {
+            XCTAssertNoThrow(try XCTUnwrap(grid.merging(pair)).validate())
+        }
+    }
+
+    func testMergeThenSplitRoundTrips() throws {
+        let merged = try XCTUnwrap(grid.merging(ZonePair(first: 0, second: 1)))
+        XCTAssertEqual(merged.zones.first, zone(0, 0, 10000, 5000))
+        XCTAssertEqual(merged.splitting(zoneAt: 0, axis: .vertical, at: 5000), grid)
+
+        let split = try XCTUnwrap(ZoneLayout.rows(2).splitting(zoneAt: 1, axis: .horizontal, at: 7000))
+        XCTAssertEqual(split.merging(ZonePair(first: 1, second: 2)), .rows(2))
+
+        // Down to one zone and back up.
+        var layout = grid
+        while let pair = layout.mergeablePairs().first {
+            layout = try XCTUnwrap(layout.merging(pair))
+        }
+        XCTAssertEqual(layout, .columns(1))
+    }
+
+    func testPinwheelFromMerges() throws {
+        let layout = try pinwheel()
+        XCTAssertNoThrow(try layout.validate())
+        XCTAssertEqual(Set(layout.zones), [zone(0, 0, 7000, 3000), zone(7000, 0, 10000, 7000), zone(3000, 7000, 10000, 10000),
+                                           zone(0, 3000, 3000, 10000), zone(3000, 3000, 7000, 7000)])
+        XCTAssertEqual(layout.mergeablePairs(), [], "no two zones of a pinwheel make a rect")
+        XCTAssertEqual(layout.dividers(), [divider(.vertical, 3000, 3000, 10000), divider(.vertical, 7000, 0, 7000),
+                                           divider(.horizontal, 3000, 0, 7000), divider(.horizontal, 7000, 3000, 10000)])
+
+        let right = divider(.vertical, 7000, 0, 7000)
+        XCTAssertEqual(layout.range(of: right), 3500...9500)
+        let moved = layout.moving(right, to: 8000).layout
+        XCTAssertNoThrow(try moved.validate())
+        XCTAssertEqual(Set(moved.zones), [zone(0, 0, 8000, 3000), zone(8000, 0, 10000, 7000), zone(3000, 7000, 10000, 10000),
+                                          zone(0, 3000, 3000, 10000), zone(3000, 3000, 8000, 7000)])
+        for divider in layout.dividers() {
+            let range = try XCTUnwrap(layout.range(of: divider))
+            for position in [range.lowerBound, range.upperBound, 0, 10000] {
+                XCTAssertNoThrow(try layout.moving(divider, to: position).layout.validate(), "\(divider) to \(position)")
+            }
+        }
+    }
+
+    /// SplitMix64: the same sequence on every run.
+    private struct Generator {
+        var state: UInt64
+        mutating func next(below bound: Int) -> Int {
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return Int((z ^ (z >> 31)) % UInt64(bound))
+        }
+    }
+
+    func testRandomEditsStayValid() throws {
+        var generator = Generator(state: 20261221)
+        var layout = ZoneLayout.columns(2)
+        var moves = 0, splits = 0, merges = 0, mostZones = 0
+        for step in 0..<500 {
+            let before = layout
+            // Past a dozen zones, merge more than split, so the layout grows and shrinks.
+            let choice = generator.next(below: layout.zones.count > 12 ? 4 : 3)
+            switch choice {
+            case 0:
+                let dividers = layout.dividers()
+                guard !dividers.isEmpty else { continue }
+                let divider = dividers[generator.next(below: dividers.count)]
+                let result = layout.moving(divider, to: generator.next(below: ZoneLayout.unit + 1))
+                XCTAssertTrue(result.layout.dividers().contains { $0.axis == result.divider.axis && $0.position == result.divider.position
+                    && $0.start <= result.divider.start && $0.end >= result.divider.end }, "step \(step): the moved divider is one of the layout's")
+                layout = result.layout
+                moves += 1
+            case 1:
+                let index = generator.next(below: layout.zones.count)
+                let axis: ZoneAxis = generator.next(below: 2) == 0 ? .vertical : .horizontal
+                if let split = layout.splitting(zoneAt: index, axis: axis, at: generator.next(below: ZoneLayout.unit + 1)) {
+                    XCTAssertEqual(split.zones.count, layout.zones.count + 1)
+                    layout = split
+                    splits += 1
+                }
+            default:
+                let pairs = layout.mergeablePairs()
+                guard !pairs.isEmpty else { continue }
+                let merged = try XCTUnwrap(layout.merging(pairs[generator.next(below: pairs.count)]))
+                XCTAssertEqual(merged.zones.count, layout.zones.count - 1)
+                layout = merged
+                merges += 1
+            }
+            XCTAssertNoThrow(try layout.validate(), "step \(step), from \(before.zones)")
+            mostZones = max(mostZones, layout.zones.count)
+        }
+        XCTAssertGreaterThan(moves, 50)
+        XCTAssertGreaterThan(splits, 20)
+        XCTAssertGreaterThan(merges, 20)
+        XCTAssertGreaterThan(mostZones, 5, "the walk reached layouts with many zones")
+    }
+}

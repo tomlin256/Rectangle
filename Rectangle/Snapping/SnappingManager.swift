@@ -314,7 +314,7 @@ class SnappingManager {
     }
     
     private func startEventMonitor() {
-        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .keyDown]
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .keyDown, .flagsChanged]
         eventMonitor = Defaults.missionControlDragging.userDisabled ? ActiveEventMonitor(mask: mask, filterer: filter, handler: handle) : PassiveEventMonitor(mask: mask, handler: handle)
         eventMonitor?.start()
     }
@@ -370,6 +370,14 @@ class SnappingManager {
         // Must stay first: Layout Helper claims chooser events and ends its session before any drag starts.
         if LayoutHelperManager.enabled, LayoutHelperManager.shared.filter(event) { return }
         switch event.type {
+        case .flagsChanged:
+            // A modifier key pressed or released under a still mouse can change whether the window snaps,
+            // so the target is found again as for a drag to where the cursor already is.
+            guard windowMoving, let cgEvent = event.cgEvent,
+                  let still = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged,
+                                      mouseCursorPosition: cgEvent.location, mouseButton: .left) else { return }
+            still.flags = cgEvent.flags
+            if let drag = NSEvent(cgEvent: still) { handle(event: drag) }
         case .keyDown:
             if box?.waitingForPlacement == true { box?.orderOut(nil) }
             guard event.keyCode == 53, nativeGesture.held else { return }

@@ -122,6 +122,15 @@ final class SnapModeTests: XCTestCase {
         return try XCTUnwrap(NSEvent(cgEvent: cgEvent))
     }
 
+    /// A modifier key going down or up with the cursor at `point`, leaving `flags` held.
+    private func modifiers(_ flags: CGEventFlags, at point: CGPoint) throws -> NSEvent {
+        let cgEvent = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 58, keyDown: !flags.isEmpty))
+        cgEvent.type = .flagsChanged
+        cgEvent.flags = flags
+        cgEvent.location = point
+        return try XCTUnwrap(NSEvent(cgEvent: cgEvent))
+    }
+
     private func escape() throws -> NSEvent {
         let cgEvent = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
         return try XCTUnwrap(NSEvent(cgEvent: cgEvent))
@@ -413,6 +422,63 @@ final class SnapModeTests: XCTestCase {
         manager.handle(event: try mouse(.leftMouseUp, at: at.inside))
         XCTAssertTrue(element.writes.isEmpty)
         XCTAssertEqual(mode.ended, ended + 1)
+    }
+
+    func testModifierReleasedWithMouseStillWithdrawsPreview() throws {
+        let mode = HalfMode()
+        use(mode)
+        let at = try points()
+        Defaults.snapModifiers.value = Int(NSEvent.ModifierFlags.option.rawValue)
+        let (manager, element) = managerMidDrag()
+
+        manager.handle(event: try mouse(.leftMouseDragged, at: at.inside, flags: .maskAlternate))
+        XCTAssertNotNil(manager.currentSnapTarget)
+        XCTAssertEqual(manager.box?.realIsVisible, true)
+        manager.handle(event: try modifiers([], at: at.inside))
+        XCTAssertNil(manager.currentSnapTarget, "Option is let go and the mouse has not moved")
+        XCTAssertEqual(manager.box?.realIsVisible, false)
+        manager.handle(event: try mouse(.leftMouseUp, at: at.inside))
+        XCTAssertTrue(element.writes.isEmpty)
+    }
+
+    func testModifierPressedWithMouseStillShowsPreview() throws {
+        let mode = HalfMode()
+        use(mode)
+        let at = try points()
+        Defaults.snapModifiers.value = Int(NSEvent.ModifierFlags.option.rawValue)
+        var (manager, element) = managerMidDrag()
+
+        manager.handle(event: try modifiers(.maskAlternate, at: at.inside))
+        XCTAssertNil(manager.currentSnapTarget, "the window has not started to move")
+        XCTAssertFalse(manager.windowMoving, "a key alone starts no drag")
+        XCTAssertTrue(mode.cursors.isEmpty)
+        XCTAssertEqual(mode.began, 0)
+
+        manager.handle(event: try mouse(.leftMouseDragged, at: at.inside))
+        XCTAssertNil(manager.currentSnapTarget)
+        manager.handle(event: try modifiers(.maskAlternate, at: at.inside))
+        XCTAssertNotNil(manager.currentSnapTarget, "Option goes down and the mouse has not moved")
+        XCTAssertEqual(manager.box?.realIsVisible, true)
+        XCTAssertEqual(mode.cursors.count, 1, "asked where the cursor already is")
+        manager.handle(event: try modifiers(.maskAlternate, at: at.inside))
+        XCTAssertEqual(mode.previews, 1, "the same target is not previewed again")
+        manager.handle(event: try mouse(.leftMouseUp, at: at.inside, flags: .maskAlternate))
+        XCTAssertEqual(element.writes, [mode.frame.screenFlipped])
+
+        // With no gesture in progress a modifier key does nothing.
+        let idle = Manager()
+        idle.handle(event: try modifiers(.maskAlternate, at: at.inside))
+        XCTAssertNil(idle.currentSnapTarget)
+        XCTAssertEqual(mode.began, 1)
+
+        // After Escape the gesture stays cancelled whatever keys follow.
+        Defaults.snapModifiers.value = 0
+        (manager, element) = managerMidDrag()
+        manager.handle(event: try mouse(.leftMouseDragged, at: at.inside))
+        manager.handle(event: try escape())
+        manager.handle(event: try modifiers(.maskShift, at: at.inside))
+        XCTAssertNil(manager.currentSnapTarget)
+        XCTAssertEqual(manager.box?.realIsVisible, false)
     }
 
     // MARK: - Resizes

@@ -84,6 +84,11 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
         }
     }
 
+    /// The display that is on `screen`.
+    func display(showing screen: NSScreen) -> Display {
+        displays().first { $0.screen == screen } ?? Display(screen)
+    }
+
     func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? {
         guard let display = display(at: cursor),
               let index = layout(of: display).zoneIndex(at: cursor, in: display.usableFrame) else { return nil }

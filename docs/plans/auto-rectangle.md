@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#6](https://github.com/tomlin256/Rectangle/issues/6).
 
-Status: drafted 2026-12-21; awaiting approval.
+Status: approved 2026-12-21; in progress, step 1 done.
 
 ## Goal
 
@@ -78,8 +78,16 @@ one (Bayesian over the sequence of placements, say) is a second implementation, 
 ## Steps (each: gate green, checkpoint commit, push)
 
 0. Done 2026-12-21: the issue, this plan, linked both ways, In progress.
-1. `SnapModePositions` and its two implementations. Tests: Rectangle mode lists one position per configured
-   area, with the frame its action computes; Zone mode lists its zones; ids survive a relaunch, change on edit.
+1. Done 2026-12-21. `SnapModePositions` and its two implementations, in
+   `Rectangle/SnapModes/SnapModePositions.swift`. Tests (`SnapModePositionsTests.swift`): Rectangle mode lists
+   one position per action its configured areas can give, with the frame the drag's footprint has; Zone mode
+   lists its zones; ids survive a relaunch, change on edit. As built:
+   - A compound area gives several actions, and two areas can give the same one, so a position is an action,
+     not an area. `CompoundSnapArea.actions` lists each compound's actions; a test walks every compound's
+     calculation over a grid of cursors and prior actions and fails when the list and the calculation differ.
+   - An action whose result depends on the window it moves (Center, Maximize Height) is no position: it has
+     no place of its own to learn.
+   - An id names a position among those of its display; the observer (step 3) adds the display.
 2. `LearningModel`, `DecayedCountModel`, the log and the registry, pure Swift. Tests: soft assignment by
    overlap, decay, prior, evidence, the penalty, a fixed observation sequence giving exact probabilities, JSON
    round trip, a file of a newer version refused loudly; the log keeps the newest N and forgets an app; a

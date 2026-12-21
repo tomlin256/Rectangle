@@ -141,16 +141,29 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
     }
 }
 
-/// Zone mode's part of the Snap Areas pane: the way into the editor.
+/// Zone mode's part of the Snap Areas pane: the way into the editor, and the key that drops a window
+/// without snapping.
 struct ZoneSettingsSection: View {
     let mode: ZoneSnapMode
+    @State private var model = ZoneSkipSettingsModel()
 
     var body: some View {
         Section {
             Button(mode.editTitle) { mode.beginEditing() }
+            Picker("Drop without snapping while held", selection: $model.modifiers) {
+                ForEach(model.options) { option in
+                    Text(option.name).tag(option.id)
+                }
+            }
         } footer: {
-            Text("Each display has its own zones. Drag a window to see them, and release it over a zone to fill it.")
+            Text(Self.footer(keyName: model.keyName))
         }
+    }
+
+    static func footer(keyName: String?) -> String {
+        let zones = String(localized: "Each display has its own zones. Drag a window to see them, and release it over a zone to fill it.")
+        guard let keyName else { return zones }
+        return zones + " " + String(localized: "Hold \(keyName) as you drag to leave the window where you drop it.")
     }
 }
 

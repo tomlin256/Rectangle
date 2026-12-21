@@ -55,8 +55,10 @@ Each step ends with the gate in `CLAUDE.md` passing, then a checkpoint commit an
    (`SnapZoneTests`): `testSkipKeyUnderAStillMouseDropsTheWindowFree`, the Zones mode through the manager and
    the peek together.
 4. **The control.** `ZoneSettingsSection` gets a picker "Drop without snapping while held": None, ⇧, ⌃, ⌥, ⌘,
-   and the stored set when it is none of them, built on `SnapModeSettingsModel.ModifierOption`. The footer
-   names the key. Tests (`SnapZoneTests`): `testSkipPickerOptionsAndCustom`, `testSkipPickerWritesDefault`.
+   and the stored set when it is none of them, from `ZoneSkipSettingsModel` in `SnapZoneSettings.swift`, which
+   uses `SnapPeekSettingsModel.ModifierOption`. The footer names the key.
+   Tests (`SnapZoneEditorTests`, beside the peek's settings model tests): `testSkipPickerOptionsAndCustom`,
+   `testSkipPickerWritesDefault`.
 5. **Install and check by hand.** `own_build.py install`; drag with and without Shift on each display; press
    and release Shift with the mouse still; Escape still cancels; the Rectangle mode is unchanged. The plan doc
    gets its Outcome, and the issue its closing comment.

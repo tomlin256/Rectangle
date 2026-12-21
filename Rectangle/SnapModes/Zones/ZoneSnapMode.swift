@@ -3,7 +3,8 @@
 import SwiftUI
 
 /// Zones that tile each display: a window dragged over a zone fills it when released. While a window is
-/// dragged, every zone of every display is shown in the peek.
+/// dragged, every zone of every display is shown in the peek. While `Defaults.snapZoneSkipModifiers` are
+/// held the drag has no target, so the window drops where it is.
 final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapModeSettingsProviding {
     static let shared = ZoneSnapMode()
 
@@ -44,17 +45,36 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
     private let gap: () -> Gap
     private let peek: () -> SnapPeekDragListening
     private let editor: () -> ZoneEditing
+    private let modifiers: () -> NSEvent.ModifierFlags
+    private let skipModifiers: () -> NSEvent.ModifierFlags
 
     init(store: ZoneStore = .shared,
          displays: @escaping () -> [Display] = { NSScreen.screens.map(Display.init) },
          gap: @escaping () -> Gap = { .current },
          peek: @escaping () -> SnapPeekDragListening = { SnapPeekManager.shared },
-         editor: @escaping () -> ZoneEditing = { ZoneEditor.shared }) {
+         editor: @escaping () -> ZoneEditing = { ZoneEditor.shared },
+         modifiers: @escaping () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags },
+         skipModifiers: @escaping () -> NSEvent.ModifierFlags = { ZoneSnapMode.storedSkipModifiers }) {
         self.store = store
         self.displays = displays
         self.gap = gap
         self.peek = peek
         self.editor = editor
+        self.modifiers = modifiers
+        self.skipModifiers = skipModifiers
+    }
+
+    /// `Defaults.snapZoneSkipModifiers` as modifier keys; none for `Defaults.noSkipModifiers`.
+    static var storedSkipModifiers: NSEvent.ModifierFlags {
+        let stored = Defaults.snapZoneSkipModifiers.value
+        return stored > 0 ? NSEvent.ModifierFlags(rawValue: UInt(stored)) : []
+    }
+
+    /// Whether the keys that let a window drop without snapping are held, with no other of Shift, Control,
+    /// Option and Command. Never true when no such keys are set.
+    var isSkipHeld: Bool {
+        let skip = skipModifiers().intersection(SnapPeekTrigger.relevant)
+        return !skip.isEmpty && modifiers().intersection(SnapPeekTrigger.relevant) == skip
     }
 
     var editTitle: String { String(localized: "Edit Zones…") }
@@ -90,7 +110,7 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
     }
 
     func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? {
-        guard let display = display(at: cursor),
+        guard !isSkipHeld, let display = display(at: cursor),
               let index = layout(of: display).zoneIndex(at: cursor, in: display.usableFrame) else { return nil }
         return SnapTarget(screen: display.screen, placement: .frame(zoneFrames(of: display)[index]))
     }

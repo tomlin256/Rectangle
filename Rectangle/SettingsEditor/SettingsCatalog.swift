@@ -173,6 +173,7 @@ enum SettingsCatalog {
         .int(Defaults.snapModifiers),
         .string(Defaults.snapMode),
         .json(Defaults.snapZoneLayouts, extraNotification: .snapZoneLayoutsChanged),
+        .int(Defaults.snapZoneSkipModifiers, 131072),
         .bool(Defaults.snapPeek, true),
         .int(Defaults.snapPeekModifiers, 786432),
         .float(Defaults.snapPeekHoldDelay, 0.3),

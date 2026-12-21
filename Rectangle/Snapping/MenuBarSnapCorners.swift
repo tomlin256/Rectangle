@@ -8,8 +8,8 @@ extension Defaults {
     static let cornerSnapAreaBelowMenuBar = BoolDefault(key: "cornerSnapAreaBelowMenuBar", defaultValue: true)
 
     /// This fork's settings that export and import with the configuration file.
-    static let extraArray: [Default] = [cornerSnapAreaBelowMenuBar, snapZoneLayouts, snapPeek, snapPeekModifiers,
-                                        snapPeekHoldDelay, autoRectangle, autoRectangleLearningModel,
+    static let extraArray: [Default] = [cornerSnapAreaBelowMenuBar, snapZoneLayouts, snapZoneSkipModifiers, snapPeek,
+                                        snapPeekModifiers, snapPeekHoldDelay, autoRectangle, autoRectangleLearningModel,
                                         autoRectangleLogCapacity, autoRectangleProbability, autoRectangleEvidence,
                                         autoRectangleAskModifiers]
 

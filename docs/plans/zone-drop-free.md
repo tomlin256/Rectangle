@@ -20,7 +20,9 @@ While it is held the footprint and the drag's zones are gone, so it is plain the
 ## Design
 
 - `Defaults.snapZoneSkipModifiers`, an `IntDefault` stored like `snapPeekModifiers`; unless set it is 131072,
-  Shift. 0 turns it off. It matches when held with no other of Shift, Control, Option, Command, as the peek does.
+  Shift. -1 (`Defaults.noSkipModifiers`) turns it off: `IntDefault` reads a stored 0 as unset, so 0 would come
+  back as Shift at the next launch. It matches when held with no other of Shift, Control, Option, Command, as
+  the peek does.
 - `ZoneSnapMode` takes `modifiers: () -> NSEvent.ModifierFlags` (default `NSEvent.modifierFlags`) and
   `skipModifiers: () -> NSEvent.ModifierFlags`. `target` returns nil while they match; `peekContents` returns no
   areas while they match during a drag.
@@ -35,7 +37,7 @@ Each step ends with the gate in `CLAUDE.md` passing, then a checkpoint commit an
    and `SettingsCatalog`. `ZoneSnapMode.target` returns nil while it matches. Done: Shift held at release leaves
    the window where it is.
    Tests (`SnapZoneTests`): `testSkipModifiersGiveNoTarget`, `testOtherModifiersStillSnap` (Shift+Option, and
-   none), `testSkipOffWhenZero`, `testSettingsDefaults` and `testSettingsExportAndImport` extended.
+   none), `testNoSkipModifiersAlwaysSnaps`, `testSkipModifiersComeFromTheSetting`, `testSettingsDefaults` and `testSettingsExportAndImport` extended.
 2. **The peek follows the key.** `ZoneSnapMode.peekContents` gives no areas while the key is held in a drag;
    `SnapPeekManager` re-presents on `flagsChanged` while it shows for a drag. Done: zones vanish the moment Shift
    goes down and return when it comes up, mouse still or not.

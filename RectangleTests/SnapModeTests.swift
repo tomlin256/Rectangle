@@ -59,6 +59,7 @@ final class SnapModeTests: XCTestCase {
     private var savedModifiers = 0
     private var savedHaptic: Bool?
     private var savedRegistered: [SnapMode] = []
+    private var savedDecorator: ((SnapMode) -> SnapMode)?
     private var savedActions: [CGWindowID: RectangleAction] = [:]
     private var savedRestoreRects: [CGWindowID: CGRect] = [:]
 
@@ -78,6 +79,8 @@ final class SnapModeTests: XCTestCase {
         Defaults.snapMode.value = nil
         // Each test starts from the one mode every build has, whatever else this build registers.
         SnapModes.registered = [SnapModes.rectangle]
+        savedDecorator = SnapModes.decorator
+        SnapModes.decorator = nil
     }
 
     override func tearDown() {
@@ -86,6 +89,7 @@ final class SnapModeTests: XCTestCase {
         Defaults.snapModifiers.value = savedModifiers
         Defaults.hapticFeedbackOnSnap.enabled = savedHaptic
         SnapModes.registered = savedRegistered
+        SnapModes.decorator = savedDecorator
         AppDelegate.windowHistory.lastRectangleActions = savedActions
         AppDelegate.windowHistory.restoreRects = savedRestoreRects
         super.tearDown()
@@ -407,6 +411,84 @@ final class SnapModeTests: XCTestCase {
         manager.handle(event: try mouse(.leftMouseUp, at: at.inside))
         XCTAssertTrue(element.writes.isEmpty)
         XCTAssertEqual(mode.ended, ended + 1)
+    }
+
+    // MARK: - The decorator
+
+    /// A mode over another: the inner mode's target where it has one, and its own everywhere else.
+    private final class Layer: SnapMode {
+        let inner: SnapMode
+        let frame = CGRect(x: 700, y: 60, width: 500, height: 300)
+        var began = 0
+        var ended = 0
+
+        init(_ inner: SnapMode) { self.inner = inner }
+
+        var id: String { inner.id }
+        var displayName: String { inner.displayName }
+
+        func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? {
+            if let target = inner.target(at: cursor, drag: drag, prior: prior) { return target }
+            return NSScreen.screens.first.map { SnapTarget(screen: $0, placement: .frame(frame)) }
+        }
+
+        func previewRect(for target: SnapTarget, window: Window, drag: SnapDrag) -> CGRect? {
+            inner.previewRect(for: target, window: window, drag: drag)
+        }
+
+        func dragBegan(_ drag: SnapDrag) {
+            began += 1
+            inner.dragBegan(drag)
+        }
+
+        func dragEnded() {
+            ended += 1
+            inner.dragEnded()
+        }
+    }
+
+    func testWithoutADecoratorDragsSnapByTheActiveMode() {
+        let mode = HalfMode()
+        use(mode)
+        XCTAssertNil(SnapModes.decorator)
+        XCTAssertTrue(SnapModes.forDrags === mode)
+    }
+
+    func testADecoratedModeRunsTheDragAndTheActiveModeStays() throws {
+        let mode = HalfMode()
+        use(mode)
+        var layers: [Layer] = []
+        SnapModes.decorator = { inner in
+            if let layer = layers.first(where: { $0.inner === inner }) { return layer }
+            layers.append(Layer(inner))
+            return layers[layers.count - 1]
+        }
+        XCTAssertTrue(SnapModes.active === mode, "the settings still see the active mode")
+        let (manager, element) = managerMidDrag()
+        let at = try points()
+
+        manager.handle(event: try mouse(.leftMouseDragged, at: at.inside))
+        let layer = try XCTUnwrap(layers.first)
+        XCTAssertEqual(layers.count, 1)
+        XCTAssertTrue(layer.inner === mode)
+        XCTAssertEqual([layer.began, mode.began], [1, 1])
+        XCTAssertEqual(manager.currentSnapTarget?.placement, .frame(mode.frame), "the inner mode's target where it has one")
+
+        manager.handle(event: try mouse(.leftMouseDragged, at: at.outside))
+        XCTAssertEqual(manager.currentSnapTarget?.placement, .frame(layer.frame), "the decorator's own elsewhere")
+        XCTAssertEqual(manager.box?.realIsVisible, true)
+
+        manager.handle(event: try mouse(.leftMouseUp, at: at.outside))
+        XCTAssertEqual(element.writes, [layer.frame.screenFlipped])
+        XCTAssertEqual([layer.ended, mode.ended], [1, 1])
+
+        // The decorator that was told the drag began is the one told it ended, whatever is set meanwhile.
+        let (second, _) = managerMidDrag()
+        second.handle(event: try mouse(.leftMouseDragged, at: at.inside))
+        SnapModes.decorator = nil
+        second.handle(event: try mouse(.leftMouseUp, at: at.inside))
+        XCTAssertEqual([layer.began, layer.ended], [2, 2])
+        XCTAssertTrue(SnapModes.forDrags === mode)
     }
 
     func testCurrentSnapAreaReadsAndWritesTheTarget() throws {

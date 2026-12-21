@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#2](https://github.com/tomlin256/Rectangle/issues/2).
 
-Status: approved 2026-12-20; code done, the by-hand drag check in Step 3 waits on Rob.
+Status: done 2026-12-21.
 
 ## Goal
 
@@ -82,13 +82,16 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
 - Test: the model reads and writes both settings.
 - Done: on the Studio Display, the controls show and a drag released just below the menu bar snaps top left.
 - Outcome: the code and `testSettingsModelReadsWritesAndSyncs` are done (reads, writes, clamping to 5 to 200 pt, and
-  a value from an import read as it is and never written back). The build is installed; the controls and the drag
-  are left for Rob to check by hand. The `defaults write` workaround (`cornerSnapAreaSize` 60) is still set on this
+  a value from an import read as it is and never written back). The build is installed, and Rob confirmed by hand
+  on 2026-12-21 that a drag released just below the menu bar snaps top left. The `defaults write` workaround (`cornerSnapAreaSize` 60) is still set on this
   Mac; the Stepper sets it back to 20.
 
 ### Last step: docs and close
 
 The outcome goes here, `CLAUDE.md` gains a line only if an invariant needs it, and tomlin256/Rectangle#2 is closed.
+
+- Outcome: done. `CLAUDE.md` is unchanged: no new invariant. The `#if OWN_BUILD` fences this plan added are to go
+  with tomlin256/Rectangle#4.
 
 ## Self-review
 

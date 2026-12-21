@@ -169,7 +169,7 @@ Rejected: editing upstream's snap areas in place. Their landing rects overlap an
 
 ### Peek: showing the snap positions, common to every mode
 
-- Settings: `snapPeekModifiers` (Control+Option, stored like `snapModifiers`; 0 turns the peek off) and
+- Settings: `snapPeek` (on), `snapPeekModifiers` (Control+Option, stored like `snapModifiers`) and
   `snapPeekHoldDelay` (0.3 s).
 - `SnapPeekTrigger` is a pure state machine. Its inputs are the modifier flags, a key press, a mouse press, drag
   began, drag ended and the hold timer firing; its output is shown or hidden. The flags must match the setting
@@ -297,6 +297,17 @@ unless a step names another file.
   `testInvalidStoredLayoutGivesDefault`, `testSettingsExportAndImport` (through a real `Defaults.encoded()` file
   and `Defaults.load(fileUrl:)`); `SettingsCatalogTests` stays green.
 - Done: the tests pass and an exported configuration holds the three keys.
+- Outcome: done, with the seven tests in `ZoneStoreTests`.
+  - Four keys, not three: `snapPeek`, a switch that is on by default, turns the peek off. A stored 0 cannot,
+    because upstream's `IntDefault` and `FloatDefault` read 0 as "not set" and give the default; for the same
+    reason the hold delay cannot be 0.
+  - `ZoneStore` is in `ZoneStore.swift`, apart from the settings: `SettingsCatalogTests` reads every `static let`
+    in a file that extends `Defaults` as a setting, and wants each default written as a literal.
+  - `save` throws on a layout that is not valid and on a display with no UUID, storing nothing. `reset` forgets a
+    display's layout. A fault in a stored layout is reported once through `NSLog`, naming the display, the
+    setting and the fault, and the stored text is left as it is.
+  - Also tested: `testSaveRefusesAnInvalidLayoutAndAMissingDisplay`, `testDisplayIdOfARealScreen`,
+    `testSettingsDefaults`.
 
 ### Step 5: Zone mode
 
@@ -317,7 +328,7 @@ unless a step names another file.
   builds the content with each action's icon, name and landing rect.
 - Tests, `RectangleTests/SnapPeekTests.swift`: `testHoldShowsAfterDelay` (the injected scheduler is fired by the
   test, no clock), `testKeyOrClickCancelsHold`, `testDragShowsAtOnce`, `testInexactModifiersDoNotShow`,
-  `testReleaseHides`, `testZeroModifiersNeverShows`, `testModeWithoutPeekShowsNothing`,
+  `testReleaseHides`, `testPeekOffNeverShows`, `testModeWithoutPeekShowsNothing`,
   `testActiveModeSuppliesContent`, `testBandsJoinEqualNeighbours`, `testBandsSplitWhereActionChanges` (a bottom
   edge in thirds gives three bands), `testUnsetAreaLeavesAGap`, `testBandsWrapEachCornerOnce`, `testNearestBand`,
   `testBandsFromLiveDetectionMatchDefaults` (the real lookup on the test host's screen gives the default landscape

@@ -395,3 +395,200 @@ final class ZoneLayoutEditingTests: XCTestCase {
         XCTAssertGreaterThan(mostZones, 5, "the walk reached layouts with many zones")
     }
 }
+
+final class ZoneStoreTests: XCTestCase {
+
+    private let key = "snapZoneLayoutsTest"
+    private var setting: JSONDefault<[String: ZoneLayout]>!
+    private var center: NotificationCenter!
+    private var reports: [String] = []
+    private var store: ZoneStore!
+
+    private let threeColumns = ZoneLayout.columns(3)
+    private let controlOption = Int(NSEvent.ModifierFlags([.control, .option]).rawValue)
+    private let broken = ZoneLayout(zones: [Zone(minX: 0, minY: 0, maxX: 4000, maxY: 10000)])
+
+    override func setUp() {
+        super.setUp()
+        UserDefaults.standard.removeObject(forKey: key)
+        setting = JSONDefault<[String: ZoneLayout]>(key: key)
+        center = NotificationCenter()
+        reports = []
+        store = ZoneStore(setting: setting, center: center, report: { [unowned self] in self.reports.append($0) })
+    }
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: key)
+        super.tearDown()
+    }
+
+    private func changes() -> (observer: NSObjectProtocol, seen: () -> [String]) {
+        var seen: [String] = []
+        let observer = center.addObserver(forName: .snapZoneLayoutsChanged, object: nil, queue: nil) {
+            seen.append($0.object as? String ?? "")
+        }
+        return (observer, { seen })
+    }
+
+    func testStoreFallsBackToDefaultPerOrientation() {
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: true), .columns(2))
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: false), .rows(2))
+        XCTAssertFalse(store.hasLayout(forDisplay: "A"))
+        XCTAssertNil(store.problem(forDisplay: "A"))
+        XCTAssertTrue(reports.isEmpty, "a display with no layout of its own is nothing to report")
+        XCTAssertNil(setting.value, "reading stores nothing")
+    }
+
+    func testStoreSavesPerDisplay() throws {
+        let (observer, seen) = changes()
+        defer { center.removeObserver(observer) }
+
+        try store.save(threeColumns, forDisplay: "A")
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: true), threeColumns)
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: false), threeColumns, "its own layout, whatever its orientation")
+        XCTAssertEqual(store.layout(forDisplay: "B", isLandscape: true), .columns(2), "another display is not affected")
+        XCTAssertTrue(store.hasLayout(forDisplay: "A"))
+        XCTAssertEqual(seen(), ["A"])
+
+        try store.save(.rows(3), forDisplay: "B")
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: true), threeColumns)
+        XCTAssertEqual(store.layout(forDisplay: "B", isLandscape: true), .rows(3))
+        XCTAssertEqual(seen(), ["A", "B"])
+
+        // A second store on the same setting reads what the first wrote, as after a restart.
+        let reread = JSONDefault<[String: ZoneLayout]>(key: key)
+        XCTAssertEqual(ZoneStore(setting: reread).layout(forDisplay: "B", isLandscape: true), .rows(3))
+
+        store.reset(forDisplay: "A")
+        XCTAssertFalse(store.hasLayout(forDisplay: "A"))
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: true), .columns(2))
+        XCTAssertEqual(store.layout(forDisplay: "B", isLandscape: true), .rows(3))
+        XCTAssertEqual(seen(), ["A", "B", "A"])
+        store.reset(forDisplay: "A")
+        XCTAssertEqual(seen(), ["A", "B", "A"], "nothing to reset, nothing announced")
+    }
+
+    func testSaveRefusesAnInvalidLayoutAndAMissingDisplay() throws {
+        let (observer, seen) = changes()
+        defer { center.removeObserver(observer) }
+
+        XCTAssertThrowsError(try store.save(broken, forDisplay: "A")) {
+            XCTAssertEqual($0 as? ZoneStoreError, .invalidLayout(.gap))
+        }
+        XCTAssertThrowsError(try store.save(threeColumns, forDisplay: nil)) {
+            XCTAssertEqual($0 as? ZoneStoreError, .noDisplayId)
+        }
+        XCTAssertFalse(store.hasLayout(forDisplay: "A"))
+        XCTAssertNil(setting.value)
+        XCTAssertEqual(seen(), [])
+        XCTAssertTrue(ZoneStoreError.noDisplayId.description.contains("UUID"))
+        XCTAssertTrue(ZoneStoreError.invalidLayout(.gap).description.contains("uncovered"))
+
+        XCTAssertEqual(store.layout(forDisplay: nil, isLandscape: false), .rows(2))
+        XCTAssertEqual(store.layout(forDisplay: nil, isLandscape: true), .columns(2))
+        XCTAssertEqual(reports.count, 1, "a display with no id is reported, once")
+        XCTAssertTrue(reports[0].contains("UUID"))
+    }
+
+    func testInvalidStoredLayoutGivesDefault() throws {
+        setting.typedValue = ["A": broken, "B": threeColumns]
+        XCTAssertEqual(store.problem(forDisplay: "A"), .gap)
+        XCTAssertNil(store.problem(forDisplay: "B"))
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: true), .columns(2))
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: true), .columns(2))
+        XCTAssertEqual(reports.count, 1, "reported once, however often it is read")
+        XCTAssertTrue(reports[0].contains("display A"))
+        XCTAssertTrue(reports[0].contains("snapZoneLayouts"))
+        XCTAssertTrue(reports[0].contains("uncovered"))
+        XCTAssertEqual(setting.typedValue?["A"], broken, "the stored layout is not repaired or dropped")
+        XCTAssertEqual(store.layout(forDisplay: "B", isLandscape: true), threeColumns)
+
+        // Saving a good layout replaces it, and a later fault is reported afresh.
+        try store.save(.rows(2), forDisplay: "A")
+        XCTAssertNil(store.problem(forDisplay: "A"))
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: true), .rows(2))
+        setting.typedValue = ["A": broken]
+        _ = store.layout(forDisplay: "A", isLandscape: true)
+        XCTAssertEqual(reports.count, 2)
+
+        // Text that is not a layout at all reads as no layouts.
+        setting.load(from: CodableDefault(string: "not json"))
+        XCTAssertEqual(store.layout(forDisplay: "A", isLandscape: true), .columns(2))
+    }
+
+    func testDisplayIdOfARealScreen() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let id = try XCTUnwrap(ZoneStore.displayId(of: screen))
+        XCTAssertNotNil(UUID(uuidString: id), "\(id) is a UUID")
+        XCTAssertEqual(ZoneStore.displayId(of: screen), id)
+        XCTAssertEqual(store.layout(for: screen), .standard(isLandscape: screen.frame.isLandscape))
+        try store.save(threeColumns, forDisplay: id)
+        XCTAssertEqual(store.layout(for: screen), threeColumns)
+    }
+
+    func testSettingsDefaults() {
+        let saved = (Defaults.snapPeek.enabled, Defaults.snapPeekModifiers.value, Defaults.snapPeekHoldDelay.value)
+        defer { (Defaults.snapPeek.enabled, Defaults.snapPeekModifiers.value, Defaults.snapPeekHoldDelay.value) = saved }
+        XCTAssertEqual(controlOption, 786432, "the default the declaration spells out is Control with Option")
+        let entries = Dictionary(uniqueKeysWithValues: SettingsCatalog.entries.map { ($0.key, $0) })
+        XCTAssertEqual(entries["snapPeekModifiers"]?.defaultValue.int, controlOption)
+        XCTAssertEqual(entries["snapPeekHoldDelay"]?.defaultValue.float, 0.3)
+        XCTAssertEqual(entries["snapPeek"]?.defaultValue.bool, true)
+        XCTAssertNil(entries["snapZoneLayouts"]?.defaultValue.string)
+        XCTAssertEqual(Defaults.snapZoneLayouts.key, "snapZoneLayouts")
+        XCTAssertEqual(Defaults.snapPeek.key, "snapPeek")
+        XCTAssertEqual(Defaults.snapPeekModifiers.key, "snapPeekModifiers")
+        XCTAssertEqual(Defaults.snapPeekHoldDelay.key, "snapPeekHoldDelay")
+    }
+
+    func testSettingsExportAndImport() throws {
+        let keys = ["snapZoneLayouts", "snapPeek", "snapPeekModifiers", "snapPeekHoldDelay"]
+        // `Defaults.load` also applies the file's shortcuts; they are put back afterwards.
+        let shortcutKeys = WindowAction.active.map(\.name)
+        let savedShortcuts = shortcutKeys.map { UserDefaults.standard.object(forKey: $0) }
+        let savedLayouts = Defaults.snapZoneLayouts.value
+        let saved = (Defaults.snapPeek.enabled, Defaults.snapPeekModifiers.value, Defaults.snapPeekHoldDelay.value)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            Defaults.snapZoneLayouts.load(from: CodableDefault(string: savedLayouts))
+            if savedLayouts == nil { UserDefaults.standard.removeObject(forKey: "snapZoneLayouts") }
+            (Defaults.snapPeek.enabled, Defaults.snapPeekModifiers.value, Defaults.snapPeekHoldDelay.value) = saved
+            for (key, value) in zip(shortcutKeys, savedShortcuts) {
+                if let value { UserDefaults.standard.set(value, forKey: key) }
+                else { UserDefaults.standard.removeObject(forKey: key) }
+            }
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        for key in keys {
+            XCTAssertEqual(Defaults.array.filter { $0.key == key }.count, 1, "\(key) is registered once")
+        }
+
+        let shared = ZoneStore(setting: Defaults.snapZoneLayouts, center: center)
+        try shared.save(threeColumns, forDisplay: "export-test")
+        Defaults.snapPeek.enabled = false
+        Defaults.snapPeekModifiers.value = Int(NSEvent.ModifierFlags.option.rawValue)
+        Defaults.snapPeekHoldDelay.value = 1.5
+        let exported = try XCTUnwrap(Defaults.encoded())
+        let converted = try XCTUnwrap(Defaults.convert(jsonString: exported)).defaults
+        XCTAssertEqual(converted["snapPeek"]?.bool, false)
+        XCTAssertEqual(converted["snapPeekModifiers"]?.int, Int(NSEvent.ModifierFlags.option.rawValue))
+        XCTAssertEqual(converted["snapPeekHoldDelay"]?.float, 1.5)
+        XCTAssertEqual(converted["snapZoneLayouts"]?.string?.contains("export-test"), true)
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("RectangleConfig.json")
+        try exported.write(to: file, atomically: true, encoding: .utf8)
+        shared.reset(forDisplay: "export-test")
+        Defaults.snapPeek.enabled = true
+        Defaults.snapPeekModifiers.value = controlOption
+        Defaults.snapPeekHoldDelay.value = 0.3
+        XCTAssertEqual(shared.layout(forDisplay: "export-test", isLandscape: true), .columns(2))
+
+        Defaults.load(fileUrl: file, notificationCenter: NotificationCenter())
+        XCTAssertEqual(shared.layout(forDisplay: "export-test", isLandscape: true), threeColumns)
+        XCTAssertFalse(Defaults.snapPeek.enabled)
+        XCTAssertEqual(Defaults.snapPeekModifiers.value, Int(NSEvent.ModifierFlags.option.rawValue))
+        XCTAssertEqual(Defaults.snapPeekHoldDelay.value, 1.5)
+    }
+}

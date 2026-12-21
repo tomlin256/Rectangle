@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#6](https://github.com/tomlin256/Rectangle/issues/6).
 
-Status: approved 2026-12-21; in progress, step 1 done.
+Status: approved 2026-12-21; in progress, steps 1 and 2 done.
 
 ## Goal
 
@@ -26,8 +26,11 @@ Status: approved 2026-12-21; in progress, step 1 done.
   mode lists its zones (id: the zone's rect as fractions of the display, so an edited layout orphans old counts
   instead of mislabelling them). A mode without the protocol is not learned.
 - **Observation.** A window's resting frame is read after a drag ends (`dragEnded`), after a shortcut action
-  (`windowActionWillExecute`) and a short while after a window opens. Closeness to each position is the overlap
-  of the two rects (intersection over union); it is credited as a soft count, with the remainder to "nowhere".
+  (`windowActionWillExecute`) and a short while after a window opens. Closeness to a position is the overlap
+  of the two rects (intersection over union). The position that overlaps the window most is credited with its
+  overlap as a soft count, with the remainder to "nowhere"; equal bests share. Sharing among every position
+  that overlaps was tried on paper and dropped: Rectangle's positions overlap one another, so a window that
+  fills the left half would give the left half a quarter of its count.
 - **Model.** Behind a protocol, so the way of learning can change without the observer, the placement or the
   settings changing: see Learning model below. The first one is decayed counts.
 - **Acting.** Only when the model's probability ≥ 0.7 and its evidence ≥ 5 observations (both hidden defaults,
@@ -64,6 +67,11 @@ one (Bayesian over the sequence of placements, say) is a second implementation, 
   counts per position plus "nowhere", with a Dirichlet prior. Probability = (count + α) / (total + α·K);
   evidence = the decayed total. Old observations fade (half-life in observations), so a changed habit wins in
   days. A decline, or a move away within a few seconds of an automatic placement, counts against that position.
+  As built: α·K is fixed at 1.5 observations however many positions there are (with α fixed, fourteen
+  positions would need some twenty windows in one place before 0.7 is reached; now six do, which is where
+  the evidence threshold already stands). The half-life is 30 observations. A penalty moves up to 2
+  observations of the position's count to "nowhere", so one decline takes six windows' worth of habit under
+  0.7 and the evidence stays. Counts for ids that are not asked about play no part in the total.
 - **The observation log.** Every observation is also appended to a bounded log (the newest 5,000, a hidden
   default), on the Mac only, with the same fields the model saw. It is what makes a second model possible:
   a new model starts from a replay of the log instead of from nothing, and two models are compared by replaying
@@ -88,7 +96,12 @@ one (Bayesian over the sequence of placements, say) is a second implementation, 
    - An action whose result depends on the window it moves (Center, Maximize Height) is no position: it has
      no place of its own to learn.
    - An id names a position among those of its display; the observer (step 3) adds the display.
-2. `LearningModel`, `DecayedCountModel`, the log and the registry, pure Swift. Tests: soft assignment by
+2. Done 2026-12-21, in `Rectangle/AutoRectangle/` with `AutoRectangleLearningTests.swift`. An observation
+   also lists the positions the window could have gone to, which a replay needs to ask a model about it.
+   `PlacementLearner` holds the model and the log; `PlacementLearner.score` is the replay comparison (how
+   often a model held the right position likeliest, and how often it would have acted and been right);
+   `LearningFiles` reads and writes the two files. The plan was:
+   `LearningModel`, `DecayedCountModel`, the log and the registry, pure Swift. Tests: soft assignment by
    overlap, decay, prior, evidence, the penalty, a fixed observation sequence giving exact probabilities, JSON
    round trip, a file of a newer version refused loudly; the log keeps the newest N and forgets an app; a
    replay of the log rebuilds the state the live model had; an unknown model id fails naming it; a second,

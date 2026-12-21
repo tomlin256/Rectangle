@@ -198,7 +198,7 @@ final class ZoneSnapPositionsTests: XCTestCase {
     }
 
     func testBothModesListPositions() {
-        XCTAssertNotNil(SnapModes.rectangle as? SnapModePositions)
-        XCTAssertNotNil(ZoneSnapMode.shared as? SnapModePositions)
+        let modes: [SnapMode] = [SnapModes.rectangle, ZoneSnapMode.shared]
+        XCTAssertEqual(modes.compactMap { ($0 as? SnapModePositions)?.id }, ["rectangle", "zones"])
     }
 }

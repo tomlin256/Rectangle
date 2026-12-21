@@ -81,7 +81,7 @@ Deviations:
 - The hint is a second line under the first, since one line with both would be wider than a small display.
 - The menu's titles are the same with and without a selection.
 
-Left for Rob, by hand on the installed build, before the issue is closed:
+Checked by hand on the installed build by Rob on 2026-12-21:
 
 - Option-click two or three zones, right-click, "Make Widths Even": the edges move, one Undo puts them back, Done
   saves and the layout is there when the editor opens again.

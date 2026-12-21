@@ -28,36 +28,72 @@ Status: drafted 2026-12-21; awaiting approval.
 - **Observation.** A window's resting frame is read after a drag ends (`dragEnded`), after a shortcut action
   (`windowActionWillExecute`) and a short while after a window opens. Closeness to each position is the overlap
   of the two rects (intersection over union); it is credited as a soft count, with the remainder to "nowhere".
-- **Model.** Per (bundle id, display arrangement): decayed counts per position plus "nowhere", with a Dirichlet
-  prior. Probability = (count + α) / (total + α·K). Old observations fade (half-life in observations), so a
-  changed habit wins in days. A window moved away within a few seconds of an automatic placement counts against
-  that position.
-- **Acting.** Only when probability ≥ 0.7 and the effective count ≥ 5 (both hidden defaults, in the settings
-  editor). At open: reuse `NewWindowActionManager`'s window-creation observer, standard resizable windows only.
+- **Model.** Behind a protocol, so the way of learning can change without the observer, the placement or the
+  settings changing: see Learning model below. The first one is decayed counts.
+- **Acting.** Only when the model's probability ≥ 0.7 and its evidence ≥ 5 observations (both hidden defaults,
+  in the settings editor). At open: reuse `NewWindowActionManager`'s window-creation observer, standard
+  resizable windows only.
   In a drag: a `SnapMode` decorator returns the inner mode's target when it has one, else the predicted target
   once the cursor has moved towards it and is within reach; the footprint shows it and release snaps, as now.
 - **Ask.** The footprint appears at the suggested position with a small non-activating panel; Return accepts,
   Escape or a few seconds declines. Accept and decline both feed the model.
-- **Storage and settings.** A JSON file in Application Support, written debounced, versioned, in the
-  configuration export. A section in the Snap Areas pane: the setting, a list of what was learned (app, position,
-  probability), Forget per app and Forget all.
+- **Storage and settings.** JSON files in Application Support (the observation log, and each model's state
+  under its id), written debounced, versioned, in the configuration export. A section in the Snap Areas pane:
+  the setting, a list of what was learned (app, position, probability), Forget per app and Forget all.
 - **Branches.** All on `own-build`. If the decorator needs a hook the interface lacks, that one change goes on
   `snap-modes` and is merged with `--no-ff`.
+
+## Learning model
+
+The part that turns observations into probabilities is one protocol with one implementation for now. A cleverer
+one (Bayesian over the sequence of placements, say) is a second implementation, not a rewrite.
+
+- **The protocol**, `LearningModel`, in `Rectangle/AutoRectangle/`:
+  - `observe(_: PlacementObservation)`: one resting window. It carries the context, the soft weight per
+    position id (and "nowhere"), the kind (placed by hand, suggestion accepted, suggestion declined, moved away
+    after an automatic placement) and the time.
+  - `predictions(for: PlacementContext, among: [SnapPosition.ID]) -> [Prediction]`: per position a
+    `probability`, and one `evidence` for the context, in observations. Acting reads only these two, so the
+    thresholds mean the same under any model.
+  - `forget(bundleId:)`, `forgetAll()`, and a versioned `Codable` state.
+- **The context is wider than the first model needs.** `PlacementContext` holds the bundle id and the display
+  arrangement, and also what a sequence model would condition on: the positions the app's other windows hold
+  now, the last few placements across all apps in order, and the time. Decayed counts reads the first two and
+  ignores the rest. Still no window titles.
+- **The first model, `DecayedCountModel`** (id `decayed-counts`). Per (bundle id, display arrangement): decayed
+  counts per position plus "nowhere", with a Dirichlet prior. Probability = (count + α) / (total + α·K);
+  evidence = the decayed total. Old observations fade (half-life in observations), so a changed habit wins in
+  days. A decline, or a move away within a few seconds of an automatic placement, counts against that position.
+- **The observation log.** Every observation is also appended to a bounded log (the newest 5,000, a hidden
+  default), on the Mac only, with the same fields the model saw. It is what makes a second model possible:
+  a new model starts from a replay of the log instead of from nothing, and two models are compared by replaying
+  the same log through each and counting how often the top prediction was where the window came to rest.
+  Forget removes an app from the log too.
+- **Choosing the model.** A registry of models by id and a hidden default, `autoRectangleLearningModel`, in the
+  settings editor. A stored id that no model answers to is a loud error naming the id and the ids that exist,
+  never a silent fall back. Changing it rebuilds the new model's state by replay.
+- **Not in this plan.** A second model. When one is wanted it gets an issue and plan of its own, and is chosen
+  over decayed counts only on its replay hit rate over the log this Mac has by then.
 
 ## Steps (each: gate green, checkpoint commit, push)
 
 0. Done 2026-12-21: the issue, this plan, linked both ways, In progress.
 1. `SnapModePositions` and its two implementations. Tests: Rectangle mode lists one position per configured
    area, with the frame its action computes; Zone mode lists its zones; ids survive a relaunch, change on edit.
-2. The model, pure Swift. Tests: soft assignment by overlap, decay, prior, thresholds, the penalty, a fixed
-   observation sequence giving exact probabilities, JSON round trip, a file of a newer version refused loudly.
-3. The observer (Learn only). Tests: injected drag end, shortcut and new window each record once; ignored apps,
-   sheets and unresizable windows record nothing.
+2. `LearningModel`, `DecayedCountModel`, the log and the registry, pure Swift. Tests: soft assignment by
+   overlap, decay, prior, evidence, the penalty, a fixed observation sequence giving exact probabilities, JSON
+   round trip, a file of a newer version refused loudly; the log keeps the newest N and forgets an app; a
+   replay of the log rebuilds the state the live model had; an unknown model id fails naming it; a second,
+   test-only model (always the last position seen) registers, replays and predicts through the same protocol.
+3. The observer (Learn only). Tests: injected drag end, shortcut and new window each record once, to the model
+   and the log, with the context's sequence fields filled; ignored apps, sheets and unresizable windows record
+   nothing.
 4. Placement at open (Always). Tests: injected creation observer and clock; below threshold nothing moves.
 5. The drag decorator. Tests: inner target wins; prediction offered only when heading to it; `target(at:)`
    cost measured with `measure` and written beside the step.
 6. Ask, the settings section, Forget, export and import. Tests: accept, decline and timeout; the view model.
-7. Install, a week of Learn only on this Mac, then the plan's Outcome with the measured hit rate.
+7. Install, a week of Learn only on this Mac, then the plan's Outcome with the hit rate measured by replaying
+   the week's log, and the log's size on disk.
 
 ## Self-review
 
@@ -66,5 +102,10 @@ Status: drafted 2026-12-21; awaiting approval.
 - Overlapping Rectangle positions (left half, maximize) share overlap; soft counts handle it, step 2 proves it.
 - A wrong automatic move is worse than none: hence Learn only by default, high thresholds, and the penalty.
 - Assumes `dragEnded` fires for resizes too; step 3 checks, and adds a resize observation if not.
+- `LearningModel` is drawn from one implementation, so a second may not fit it. The wide context, the log and
+  step 2's test-only model are the hedge; what a sequence model still lacks is found by replay, not by
+  migration, since the log keeps the raw observations.
+- The log is more data at rest than counts alone: app, position and time for up to 5,000 placements. It never
+  leaves the Mac, holds no titles, and Forget clears it; step 7 measures its size.
 - Two windows of one app wanting two places (two terminals) blur into one distribution. Step 7 measures how
   often; if it matters, the key gains the window's ordinal among the app's windows, still no titles.

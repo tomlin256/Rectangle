@@ -1,0 +1,105 @@
+/// ZoneSnapMode.swift
+
+import Cocoa
+
+/// Zones that tile each display: a window dragged over a zone fills it when released. While a window is
+/// dragged, every zone of every display is shown.
+final class ZoneSnapMode: SnapMode {
+    static let shared = ZoneSnapMode()
+
+    /// A display as the mode needs it. `usableFrame` is what the zones tile.
+    struct Display {
+        let screen: NSScreen
+        let frame: CGRect
+        let usableFrame: CGRect
+        let displayId: String?
+
+        init(screen: NSScreen, frame: CGRect, usableFrame: CGRect, displayId: String?) {
+            self.screen = screen
+            self.frame = frame
+            self.usableFrame = usableFrame
+            self.displayId = displayId
+        }
+
+        init(_ screen: NSScreen) {
+            self.init(screen: screen, frame: screen.frame, usableFrame: screen.adjustedVisibleFrame(),
+                      displayId: ZoneStore.displayId(of: screen))
+        }
+    }
+
+    struct Gap {
+        let size: CGFloat
+        let skipTop: Bool
+
+        static var current: Gap {
+            Gap(size: CGFloat(Defaults.gapSize.value), skipTop: Defaults.skipGapTopEdge.enabled)
+        }
+    }
+
+    let id = "zones"
+    var displayName: String { String(localized: "Zones") }
+
+    private let store: ZoneStore
+    private let displays: () -> [Display]
+    private let gap: () -> Gap
+    private let presenter: SnapPeekPresenting
+
+    init(store: ZoneStore = .shared,
+         displays: @escaping () -> [Display] = { NSScreen.screens.map(Display.init) },
+         gap: @escaping () -> Gap = { .current },
+         presenter: SnapPeekPresenting = SnapPeekPresenter.shared) {
+        self.store = store
+        self.displays = displays
+        self.gap = gap
+        self.presenter = presenter
+    }
+
+    func layout(of display: Display) -> ZoneLayout {
+        store.layout(forDisplay: display.displayId, isLandscape: display.frame.isLandscape)
+    }
+
+    /// The frame of each zone of `display`, with the gaps between windows applied.
+    func zoneFrames(of display: Display) -> [CGRect] {
+        let gap = gap()
+        return layout(of: display).frames(in: display.usableFrame, gap: gap.size, skipTopGap: gap.skipTop)
+    }
+
+    /// The display whose frame holds `point`, its far edges included.
+    func display(at point: CGPoint) -> Display? {
+        displays().first {
+            point.x >= $0.frame.minX && point.x <= $0.frame.maxX && point.y >= $0.frame.minY && point.y <= $0.frame.maxY
+        }
+    }
+
+    func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? {
+        guard let display = display(at: cursor),
+              let index = layout(of: display).zoneIndex(at: cursor, in: display.usableFrame) else { return nil }
+        return SnapTarget(screen: display.screen, placement: .frame(zoneFrames(of: display)[index]))
+    }
+
+    /// The zones of `display`, numbered in the layout's order, each with its size in points.
+    func peekContent(of display: Display) -> SnapPeekContent {
+        SnapPeekContent(areas: zoneFrames(of: display).enumerated().map { index, frame in
+            SnapPeekContent.Area(frame: frame, kind: .zone, title: "\(index + 1)",
+                                 detail: SnapPeekContent.sizeText(frame.size))
+        })
+    }
+
+    func dragBegan(_ drag: SnapDrag) {
+        presenter.show(displays().map { ($0.screen, peekContent(of: $0)) })
+    }
+
+    func dragEnded() {
+        presenter.hide()
+    }
+}
+
+extension SnapModes {
+    /// Registers the modes this build has besides the Rectangle mode, once however often it is called.
+    /// Called at launch.
+    static func registerExtraModes() {
+        if mode(withId: ZoneSnapMode.shared.id) == nil {
+            registered.append(ZoneSnapMode.shared)
+        }
+    }
+}

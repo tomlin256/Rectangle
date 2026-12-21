@@ -527,8 +527,6 @@ final class ZoneStoreTests: XCTestCase {
     }
 
     func testSettingsDefaults() {
-        let saved = (Defaults.snapPeek.enabled, Defaults.snapPeekModifiers.value, Defaults.snapPeekHoldDelay.value)
-        defer { (Defaults.snapPeek.enabled, Defaults.snapPeekModifiers.value, Defaults.snapPeekHoldDelay.value) = saved }
         XCTAssertEqual(controlOption, 786432, "the default the declaration spells out is Control with Option")
         let entries = Dictionary(uniqueKeysWithValues: SettingsCatalog.entries.map { ($0.key, $0) })
         XCTAssertEqual(entries["snapPeekModifiers"]?.defaultValue.int, controlOption)
@@ -590,5 +588,331 @@ final class ZoneStoreTests: XCTestCase {
         XCTAssertFalse(Defaults.snapPeek.enabled)
         XCTAssertEqual(Defaults.snapPeekModifiers.value, Int(NSEvent.ModifierFlags.option.rawValue))
         XCTAssertEqual(Defaults.snapPeekHoldDelay.value, 1.5)
+    }
+}
+
+/// Records what a mode asks the peek to show.
+final class RecordingPeekPresenter: SnapPeekPresenting {
+    var shows: [[(screen: NSScreen, content: SnapPeekContent)]] = []
+    var hides = 0
+    var isShown = false
+
+    func show(_ contents: [(screen: NSScreen, content: SnapPeekContent)]) {
+        shows.append(contents)
+        isShown = true
+    }
+
+    func hide() {
+        hides += 1
+        isShown = false
+    }
+}
+
+final class ZoneSnapModeTests: XCTestCase {
+
+    private final class WindowElement: AccessibilityElement {
+        var currentFrame = CGRect(x: 120, y: 120, width: 800, height: 600)
+        var writes: [CGRect] = []
+        override var frame: CGRect { currentFrame }
+        override func setFrame(_ frame: CGRect, adjustSizeFirst: Bool = true, adjustPosition: Bool = true) {
+            currentFrame = frame
+            writes.append(frame)
+        }
+    }
+
+    private final class Manager: SnappingManager {
+        override func unsnapRestore(windowId: CGWindowID, currentRect: CGRect, cursorLoc: CGPoint?) {}
+    }
+
+    private let key = "snapZoneLayoutsTest"
+    private var store: ZoneStore!
+    private var presenter: RecordingPeekPresenter!
+    private var screen: NSScreen!
+    private var gap = ZoneSnapMode.Gap(size: 0, skipTop: false)
+    private var saved: (snapping: Bool?, mode: String?, modifiers: Int, haptic: Bool?) = (nil, nil, 0, nil)
+    private var savedRegistered: [SnapMode] = []
+    private var savedActions: [CGWindowID: RectangleAction] = [:]
+    private var savedRestoreRects: [CGWindowID: CGRect] = [:]
+
+    /// A 1440 by 900 display with a 30 pt menu bar, and a second one to its right.
+    private var left: ZoneSnapMode.Display {
+        .init(screen: screen, frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+              usableFrame: CGRect(x: 0, y: 0, width: 1440, height: 870), displayId: "L")
+    }
+    private var right: ZoneSnapMode.Display {
+        .init(screen: screen, frame: CGRect(x: 1440, y: 0, width: 1000, height: 900),
+              usableFrame: CGRect(x: 1440, y: 0, width: 1000, height: 900), displayId: "R")
+    }
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        UserDefaults.standard.removeObject(forKey: key)
+        store = ZoneStore(setting: JSONDefault<[String: ZoneLayout]>(key: key), center: NotificationCenter())
+        presenter = RecordingPeekPresenter()
+        screen = try XCTUnwrap(NSScreen.screens.first)
+        gap = ZoneSnapMode.Gap(size: 0, skipTop: false)
+        saved = (Defaults.windowSnapping.enabled, Defaults.snapMode.value, Defaults.snapModifiers.value,
+                 Defaults.hapticFeedbackOnSnap.enabled)
+        savedRegistered = SnapModes.registered
+        savedActions = AppDelegate.windowHistory.lastRectangleActions
+        savedRestoreRects = AppDelegate.windowHistory.restoreRects
+        // The manager listens for no events of its own: the tests hand it each one.
+        Defaults.windowSnapping.enabled = false
+        Defaults.hapticFeedbackOnSnap.enabled = false
+        Defaults.snapModifiers.value = 0
+        Defaults.snapMode.value = nil
+    }
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: key)
+        Defaults.windowSnapping.enabled = saved.snapping
+        Defaults.snapMode.value = saved.mode
+        Defaults.snapModifiers.value = saved.modifiers
+        Defaults.hapticFeedbackOnSnap.enabled = saved.haptic
+        SnapModes.registered = savedRegistered
+        AppDelegate.windowHistory.lastRectangleActions = savedActions
+        AppDelegate.windowHistory.restoreRects = savedRestoreRects
+        super.tearDown()
+    }
+
+    private func mode(_ displays: [ZoneSnapMode.Display]? = nil) -> ZoneSnapMode {
+        ZoneSnapMode(store: store, displays: { [unowned self] in displays ?? [self.left, self.right] },
+                     gap: { [unowned self] in self.gap }, presenter: presenter)
+    }
+
+    private func frame(_ target: SnapTarget?) -> CGRect? {
+        if case .frame(let rect)? = target?.placement { return rect }
+        return nil
+    }
+
+    private var drag: SnapDrag { SnapDrag(manager: Manager(), windowId: nil, windowElement: nil) }
+
+    private func mouse(_ type: CGEventType, at point: CGPoint) throws -> NSEvent {
+        let cgEvent = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: type,
+                                            mouseCursorPosition: point, mouseButton: .left))
+        return try XCTUnwrap(NSEvent(cgEvent: cgEvent))
+    }
+
+    func testZoneModeIsRegisteredAndPickerShows() {
+        XCTAssertEqual(SnapModes.registered.map(\.id), ["rectangle", "zones"], "the test host's launch registered it")
+        SnapModes.registerExtraModes()
+        SnapModes.registerExtraModes()
+        XCTAssertEqual(SnapModes.registered.map(\.id), ["rectangle", "zones"])
+        XCTAssertTrue(SnapModes.mode(withId: "zones") === ZoneSnapMode.shared)
+        XCTAssertTrue(SnapModes.active === SnapModes.rectangle, "registered, not selected")
+
+        let model = SnapModePickerModel()
+        XCTAssertTrue(model.isShown)
+        XCTAssertEqual(model.options.map(\.id), ["rectangle", "zones"])
+        XCTAssertEqual(model.options.last?.name, ZoneSnapMode.shared.displayName)
+        model.selectedId = "zones"
+        XCTAssertTrue(SnapModes.active === ZoneSnapMode.shared)
+    }
+
+    func testTargetIsZoneUnderCursor() throws {
+        let mode = mode()
+        // The standard layout: two columns.
+        XCTAssertEqual(frame(mode.target(at: CGPoint(x: 300, y: 400), drag: drag, prior: nil)),
+                       CGRect(x: 0, y: 0, width: 720, height: 870))
+        XCTAssertEqual(frame(mode.target(at: CGPoint(x: 1000, y: 400), drag: drag, prior: nil)),
+                       CGRect(x: 720, y: 0, width: 720, height: 870))
+        XCTAssertEqual(mode.target(at: CGPoint(x: 300, y: 400), drag: drag, prior: nil)?.screen, screen)
+        XCTAssertNil(mode.target(at: CGPoint(x: 300, y: 400), drag: drag, prior: nil)?.action)
+        // Under the menu bar the zone below is meant.
+        XCTAssertEqual(frame(mode.target(at: CGPoint(x: 300, y: 895), drag: drag, prior: nil)),
+                       CGRect(x: 0, y: 0, width: 720, height: 870))
+        // The other display has its own layout.
+        try store.save(.rows(2), forDisplay: "R")
+        XCTAssertEqual(frame(mode.target(at: CGPoint(x: 1500, y: 800), drag: drag, prior: nil)),
+                       CGRect(x: 1440, y: 450, width: 1000, height: 450))
+        XCTAssertEqual(frame(mode.target(at: CGPoint(x: 2440, y: 0), drag: drag, prior: nil)),
+                       CGRect(x: 1440, y: 0, width: 1000, height: 450))
+        XCTAssertNil(mode.target(at: CGPoint(x: 3000, y: 400), drag: drag, prior: nil), "on no display")
+        XCTAssertNil(mode.target(at: CGPoint(x: 300, y: -5), drag: drag, prior: nil))
+
+        // A saved layout and the gap between windows both show in the target.
+        try store.save(.columns(3), forDisplay: "L")
+        gap = ZoneSnapMode.Gap(size: 10, skipTop: false)
+        XCTAssertEqual(frame(mode.target(at: CGPoint(x: 700, y: 400), drag: drag, prior: nil)),
+                       CGRect(x: 485, y: 10, width: 470, height: 850))
+        gap = ZoneSnapMode.Gap(size: 10, skipTop: true)
+        XCTAssertEqual(frame(mode.target(at: CGPoint(x: 700, y: 400), drag: drag, prior: nil)),
+                       CGRect(x: 485, y: 10, width: 470, height: 860))
+        let target = try XCTUnwrap(mode.target(at: CGPoint(x: 700, y: 400), drag: drag, prior: nil))
+        XCTAssertEqual(mode.previewRect(for: target, window: Window(id: nil, rect: .zero), drag: drag),
+                       CGRect(x: 485, y: 10, width: 470, height: 860), "the footprint shows where the window will be")
+    }
+
+    func testTargetChangesOnlyAcrossZones() {
+        let mode = mode()
+        let first = mode.target(at: CGPoint(x: 100, y: 100), drag: drag, prior: nil)
+        XCTAssertEqual(mode.target(at: CGPoint(x: 600, y: 800), drag: drag, prior: first), first)
+        XCTAssertEqual(mode.target(at: CGPoint(x: 719, y: 0), drag: drag, prior: first), first)
+        XCTAssertNotEqual(mode.target(at: CGPoint(x: 720, y: 100), drag: drag, prior: first), first)
+        XCTAssertNotEqual(mode.target(at: CGPoint(x: 1500, y: 100), drag: drag, prior: first), first)
+    }
+
+    func testZoneContent() throws {
+        try store.save(.columns(3), forDisplay: "L")
+        let mode = mode()
+        let content = mode.peekContent(of: left)
+        XCTAssertEqual(content.areas.map(\.frame), [CGRect(x: 0, y: 0, width: 480, height: 870),
+                                                    CGRect(x: 480, y: 0, width: 480, height: 870),
+                                                    CGRect(x: 960, y: 0, width: 480, height: 870)])
+        XCTAssertEqual(content.areas.map(\.title), ["1", "2", "3"])
+        XCTAssertEqual(content.areas.map(\.detail), ["480 × 870", "480 × 870", "480 × 870"])
+        XCTAssertEqual(content.areas.map(\.kind), [.zone, .zone, .zone])
+        XCTAssertEqual(content.areas.map(\.frame), mode.zoneFrames(of: left), "the zones are shown where windows land")
+
+        gap = ZoneSnapMode.Gap(size: 10, skipTop: false)
+        XCTAssertEqual(mode.peekContent(of: left).areas.map(\.detail), ["465 × 850", "470 × 850", "465 × 850"])
+        XCTAssertEqual(mode.peekContent(of: right).areas.map(\.detail), ["485 × 880", "485 × 880"])
+        XCTAssertEqual(SnapPeekContent.sizeText(CGSize(width: 719.6, height: 0.4)), "720 × 0")
+    }
+
+    func testDragShowsEveryZoneAndEndHides() throws {
+        let mode = mode()
+        mode.dragBegan(drag)
+        XCTAssertEqual(presenter.shows.count, 1)
+        let shown = try XCTUnwrap(presenter.shows.first)
+        XCTAssertEqual(shown.count, 2, "every display")
+        XCTAssertEqual(shown.map(\.content), [mode.peekContent(of: left), mode.peekContent(of: right)])
+        XCTAssertEqual(presenter.hides, 0)
+        mode.dragEnded()
+        XCTAssertEqual(presenter.hides, 1)
+        XCTAssertFalse(presenter.isShown)
+    }
+
+    func testDropPlacesWindowInZoneFrame() throws {
+        // The real screen, so that the mouse events and the zones agree on where things are.
+        let mode = ZoneSnapMode(store: store, gap: { [unowned self] in self.gap }, presenter: presenter)
+        SnapModes.registered = [SnapModes.rectangle, mode]
+        Defaults.snapMode.value = mode.id
+        let live = ZoneSnapMode.Display(screen)
+        let zones = mode.zoneFrames(of: live)
+        XCTAssertEqual(zones.count, 2)
+
+        let manager = Manager()
+        manager.beginNativeDrag()
+        let element = WindowElement(AXUIElementCreateSystemWide())
+        manager.windowElement = element
+        manager.windowId = .max
+        manager.initialWindowRect = element.currentFrame.offsetBy(dx: -30, dy: -20)
+
+        // The second zone of the standard layout: the right column in landscape, the bottom row in portrait.
+        let inSecond = CGPoint(x: zones[1].midX, y: zones[1].midY).screenFlipped
+        manager.handle(event: try mouse(.leftMouseDragged, at: inSecond))
+        XCTAssertTrue(presenter.isShown, "the zones show once the window moves")
+        XCTAssertEqual(presenter.shows.count, 1)
+        XCTAssertEqual(frame(manager.currentSnapTarget), zones[1])
+        XCTAssertEqual(manager.box?.realIsVisible, true, "the footprint previews the zone")
+        XCTAssertTrue(element.writes.isEmpty)
+
+        let inFirst = CGPoint(x: zones[0].midX, y: zones[0].midY).screenFlipped
+        manager.handle(event: try mouse(.leftMouseDragged, at: inFirst))
+        XCTAssertEqual(frame(manager.currentSnapTarget), zones[0])
+        XCTAssertEqual(presenter.shows.count, 1, "shown once for the drag")
+
+        manager.handle(event: try mouse(.leftMouseUp, at: inFirst))
+        XCTAssertEqual(element.writes, [zones[0].screenFlipped])
+        XCTAssertFalse(presenter.isShown, "and hidden when it ends")
+        XCTAssertEqual(AppDelegate.windowHistory.lastRectangleActions[.max]?.rect, zones[0].screenFlipped,
+                       "the next drag of the window restores its size")
+    }
+
+    func testRectangleModeUnaffected() throws {
+        let mode = ZoneSnapMode(store: store, presenter: presenter)
+        SnapModes.registered = [SnapModes.rectangle, mode]
+        XCTAssertTrue(SnapModes.active === SnapModes.rectangle)
+
+        let manager = Manager()
+        manager.beginNativeDrag()
+        let element = WindowElement(AXUIElementCreateSystemWide())
+        manager.windowElement = element
+        manager.windowId = .max
+        manager.initialWindowRect = element.currentFrame.offsetBy(dx: -30, dy: -20)
+
+        // In the middle of the screen Rectangle mode has no snap area, where Zone mode has a zone.
+        manager.handle(event: try mouse(.leftMouseDragged, at: CGPoint(x: screen.frame.midX, y: screen.frame.midY)))
+        XCTAssertTrue(manager.windowMoving)
+        XCTAssertNil(manager.currentSnapTarget)
+        // At the left edge it has one, and it is a window action.
+        manager.handle(event: try mouse(.leftMouseDragged, at: CGPoint(x: 0, y: screen.frame.midY)))
+        XCTAssertNotNil(manager.currentSnapTarget?.action)
+        XCTAssertNotNil(manager.currentSnapArea)
+        XCTAssertTrue(presenter.shows.isEmpty, "the zones are not shown in Rectangle mode")
+        // A press ends the drag without running the action.
+        manager.beginNativeDrag()
+        XCTAssertTrue(element.writes.isEmpty)
+        XCTAssertEqual(presenter.hides, 0)
+    }
+}
+
+final class SnapPeekWindowTests: XCTestCase {
+
+    private func content(on screen: NSScreen) -> SnapPeekContent {
+        let frame = screen.frame
+        return SnapPeekContent(areas: [
+            .init(frame: CGRect(x: frame.minX + 100, y: frame.minY + 100, width: 400, height: 300), kind: .zone,
+                  title: "1", detail: "400 × 300"),
+            .init(frame: CGRect(x: frame.minX, y: frame.minY + 500, width: 12, height: 200), kind: .band),
+        ])
+    }
+
+    func testViewDrawsAreasWhereTheyAre() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let view = SnapPeekView(frame: CGRect(origin: .zero, size: screen.frame.size))
+        view.screenFrame = screen.frame
+        view.content = content(on: screen)
+        XCTAssertEqual(view.viewRect(for: CGRect(x: screen.frame.minX + 100, y: screen.frame.minY + 100, width: 400, height: 300)),
+                       CGRect(x: 100, y: 100, width: 400, height: 300))
+        XCTAssertNil(view.hitTest(CGPoint(x: 200, y: 200)), "clicks pass through")
+        XCTAssertFalse(view.isOpaque)
+
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+        // Bitmap rows count from the top.
+        func alpha(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
+            bitmap.colorAt(x: Int(x * scale), y: Int((view.bounds.height - y) * scale))?.alphaComponent ?? -1
+        }
+        XCTAssertGreaterThan(alpha(150, 150), 0, "inside the zone")
+        XCTAssertGreaterThan(alpha(6, 600), 0.5, "inside the band, which is solid")
+        XCTAssertEqual(alpha(700, 250), 0, "outside every area nothing is drawn")
+        XCTAssertEqual(alpha(300, 450), 0)
+
+        view.content = SnapPeekContent()
+        let empty = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: empty)
+        XCTAssertEqual(empty.colorAt(x: Int(150 * scale), y: Int((view.bounds.height - 150) * scale))?.alphaComponent, 0)
+    }
+
+    func testPresenterShowsOneWindowPerScreenAndHides() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let presenter = SnapPeekPresenter()
+        defer { presenter.windows.values.forEach { $0.close() } }
+        XCTAssertTrue(presenter.windows.isEmpty, "no window before the first peek")
+
+        presenter.show([(screen, content(on: screen))])
+        let window = try XCTUnwrap(presenter.windows[screen])
+        XCTAssertEqual(presenter.windows.count, 1)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(window.frame, screen.frame)
+        XCTAssertTrue(window.ignoresMouseEvents)
+        XCTAssertFalse(window.canBecomeKey)
+        XCTAssertEqual(window.level, FootprintStyle.previewLevel)
+        XCTAssertEqual(window.peekView.content, content(on: screen))
+        XCTAssertEqual(window.peekView.screenFrame, screen.frame)
+
+        presenter.show([(screen, SnapPeekContent())])
+        XCTAssertTrue(presenter.windows[screen] === window, "the window is reused")
+        XCTAssertEqual(window.peekView.content, SnapPeekContent())
+
+        presenter.show([])
+        XCTAssertFalse(window.isVisible, "a screen with nothing to show is cleared")
+        presenter.show([(screen, content(on: screen))])
+        XCTAssertTrue(window.isVisible)
+        presenter.hide()
+        XCTAssertFalse(window.isVisible)
     }
 }

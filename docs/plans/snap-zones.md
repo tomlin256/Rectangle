@@ -318,6 +318,20 @@ unless a step names another file.
   `testZoneContent` (the zones, numbers and sizes for a layout and frame), `testRectangleModeUnaffected`.
 - Done: the tests pass; on the installed build in Zone mode a dragged window fills the zone it is released over
   and dragging it away restores its size; in Rectangle mode snapping is as before.
+- Outcome: the code is done and the build is installed.
+  - `ZoneSnapMode` is registered at launch by `SnapModes.registerExtraModes()`, one line in `AppDelegate.swift`, so
+    the Snap Areas pane now shows the mode picker. The peek's types are in `Rectangle/SnapModes/Peek/`:
+    `SnapPeekContent`, the `SnapPeekPresenting` protocol a mode shows through, and `SnapPeekWindow` with its view
+    and `SnapPeekPresenter`.
+  - Tests: seven in `ZoneSnapModeTests` (`testTargetIdChangesOnlyAcrossZones` is
+    `testTargetChangesOnlyAcrossZones`) and two in `SnapPeekWindowTests`, one of which draws the view into a bitmap
+    and reads its pixels. `testDropPlacesWindowInZoneFrame` runs on the real screen through the manager with mouse
+    events and a stand-in window.
+  - On `snap-modes`, `SnapModeTests` now starts each test from the one built-in mode, since this build registers a
+    second at launch; merged into `own-build`.
+  - Left for Rob, by hand on the installed build: pick Zones in the Snap Areas pane, drag a window and release it
+    over a zone; it fills the zone, and dragging it away restores its size. This is the first real window placed
+    by the `.frame` path.
 
 ### Step 6: peek
 

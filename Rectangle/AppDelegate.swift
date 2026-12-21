@@ -47,6 +47,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         Defaults.registerExtraDefaults()
+        SnapModes.registerExtraModes()
         Defaults.loadFromSupportDir()
         migrateShowEighthsInMenu()
 

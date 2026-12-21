@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#6](https://github.com/tomlin256/Rectangle/issues/6).
 
-Status: approved 2026-12-21; in progress, steps 1 to 4 done.
+Status: approved 2026-12-21; in progress, steps 1 to 5 done.
 
 ## Goal
 
@@ -142,8 +142,23 @@ one (Bayesian over the sequence of placements, say) is a second implementation, 
    - Not measured here: how windows that an application restores at launch behave, and whether the 0.75 s
      before a placement is too long or too short for some applications. Both need the installed app, so
      they are measured in step 7.
-5. The drag decorator. Tests: inner target wins; prediction offered only when heading to it; `target(at:)`
-   cost measured with `measure` and written beside the step.
+5. Done 2026-12-21. The drag decorator. Tests: inner target wins; prediction offered only when heading to it;
+   `target(at:)` cost measured with `measure` and written beside the step. As built:
+   - `AutoRectangleSnapMode.target(at:)` gives the inner mode's target where it has one. Elsewhere it gives
+     the learned position while the window is heading for it (`DragHeading`): dragged at least 60 pt, to
+     within about 37 degrees of the way from where its middle was to the middle of the position, with its
+     middle now inside the position. A window that rests at the position when the drag begins is being
+     taken from it and is offered nothing.
+   - The offer is worked out once per drag, when the inner mode first has no target. It is made under Ask
+     and Always: in a drag the footprint is the question and letting go over it the answer. Learn only
+     offers nothing.
+   - Letting go over the offer is recorded as a placement by hand, by the observer of step 3. Escape while
+     the offer shows is recorded as a decline (a drag that ends with the button still held), and one
+     decline takes nine windows' worth of habit under the threshold (a test).
+   - The inner mode is never given the offer as its prior target, since a compound snap area reads the
+     prior to choose among its actions.
+   - Cost: 0.66 µs for each `target(at:)` with an offer to weigh, in the Debug build on this Mac (the
+     mean of ten runs of 1,000 calls, `testTargetCost`), over an inner mode that costs nothing.
 6. Ask, the settings section, Forget, export and import. Tests: accept, decline and timeout; the view model.
 7. Install, a week of Learn only on this Mac, then the plan's Outcome with the hit rate measured by replaying
    the week's log, and the log's size on disk.

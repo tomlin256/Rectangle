@@ -37,6 +37,8 @@ final class ObservedTestWindow: AccessibilityElement {
     var resizable = true
     var processId: pid_t? = 100
     var appKitFrame: CGRect? = CGRect(x: 0, y: 0, width: 720, height: 870)
+    /// The frames it was set to, in AppKit screen coordinates.
+    private(set) var writes: [CGRect] = []
     private let id: CGWindowID?
 
     init(id: CGWindowID?) {
@@ -52,6 +54,10 @@ final class ObservedTestWindow: AccessibilityElement {
     override var pid: pid_t? { processId }
     override func isResizable() -> Bool { resizable }
     override func getWindowId() -> CGWindowID? { id }
+    override func setFrame(_ frame: CGRect, adjustSizeFirst: Bool = true, adjustPosition: Bool = true) {
+        appKitFrame = frame.screenFlipped
+        writes.append(frame.screenFlipped)
+    }
     // Wraps the system-wide element, so a timeout set here would become the process default.
     override func setMessagingTimeout(_ seconds: Float) {}
 }
@@ -532,12 +538,90 @@ final class PlacementObserverTests: XCTestCase {
         XCTAssertEqual(AppDelegate.windowHistory.lastRectangleActions[windowId]?.rect, ObserverFixture.right.screenFlipped)
     }
 
+    // MARK: - Offering in a drag
+
+    func testADraggedWindowIsOfferedTheSuggestedPosition() throws {
+        XCTAssertNil(observer.offer(forDragOf: window(7, at: ObserverFixture.nowhere)), "nothing suggests")
+        var asked = 0
+        observer.dragSuggestion = { _, map in
+            asked += 1
+            return map.entry(withId: "0/right")
+        }
+        let offer = try XCTUnwrap(observer.offer(forDragOf: window(7, at: ObserverFixture.nowhere)))
+        XCTAssertEqual(offer.entry.id, "0/right")
+        XCTAssertEqual(offer.windowFrame, ObserverFixture.nowhere)
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(recorded.isEmpty, "an offer records nothing")
+        XCTAssertEqual(scheduler.pending, 0)
+
+        XCTAssertNil(observer.offer(forDragOf: window(8, at: ObserverFixture.right.offsetBy(dx: 6, dy: -4))),
+                     "a window that is at the position is being taken from it")
+        let sheet = window(9, at: ObserverFixture.nowhere)
+        sheet.sheet = true
+        XCTAssertNil(observer.offer(forDragOf: sheet), "a window that is not observed is offered nothing")
+        learning = false
+        XCTAssertNil(observer.offer(forDragOf: window(7, at: ObserverFixture.nowhere)))
+        suggestRight()
+        XCTAssertTrue(placements.isEmpty, "the suggestion for a window that opens is another one")
+    }
+
+    func testADeclinedOfferCountsAgainstThePosition() throws {
+        observer.dragSuggestion = { _, map in map.entry(withId: "0/right") }
+        let offer = try XCTUnwrap(observer.offer(forDragOf: window(7, at: ObserverFixture.nowhere)))
+        scheduler.advance(by: 3)
+        observer.declined(offer)
+        XCTAssertEqual(recorded.map(\.kind), [.declined])
+        XCTAssertEqual(recorded.first?.weights, ["0/right": 1])
+        XCTAssertEqual(recorded.first?.positions, ["0/left", "0/right"])
+        XCTAssertEqual(recorded.first?.context.bundleId, "com.example.editor")
+        XCTAssertEqual(recorded.first?.context.time, Date(timeIntervalSince1970: 5003))
+        XCTAssertTrue(observer.recent.isEmpty, "a decline is no placement")
+    }
+
     func testAWindowThatOpensWhileItsAppIsForgottenIsDropped() {
         observer.windowOpened(window(7))
         scheduler.advance(by: rest)
         observer.forget(bundleId: nil)
         scheduler.advance(by: PlacementObserver.openGrace)
         XCTAssertTrue(recorded.isEmpty)
+    }
+}
+
+final class DragHeadingTests: XCTestCase {
+
+    private let frame = CGRect(x: 720, y: 0, width: 720, height: 870)
+    private let start = CGPoint(x: 400, y: 435)
+
+    private func heading(_ dx: CGFloat, _ dy: CGFloat, from start: CGPoint? = nil) -> Bool {
+        DragHeading.isHeading(from: start ?? self.start, travel: CGVector(dx: dx, dy: dy), to: frame)
+    }
+
+    func testAWindowThatHasReachedThePositionOnItsWayToTheMiddleIsHeadingThere() {
+        XCTAssertTrue(heading(400, 0))
+        XCTAssertTrue(heading(680, 0), "at the middle")
+        XCTAssertTrue(heading(900, 0), "and past it")
+        XCTAssertTrue(heading(400, 200), "a little off the straight line")
+        XCTAssertTrue(heading(400, -200))
+    }
+
+    func testNotBeforeItsMiddleIsInsideThePosition() {
+        XCTAssertFalse(heading(300, 0))
+        XCTAssertFalse(heading(1100, 0), "gone out the far side")
+        XCTAssertFalse(heading(400, 500), "above it")
+    }
+
+    func testNotWhenItMovesAnotherWay() {
+        XCTAssertFalse(heading(-300, 0))
+        // Along the left edge of the position: inside it, and nearly at a right angle to its middle.
+        XCTAssertFalse(heading(0, 300, from: CGPoint(x: 730, y: 420)))
+        XCTAssertFalse(heading(330, 420), "more than the widest angle from the way to the middle")
+    }
+
+    func testNotForASmallMoveNorFromBesideTheMiddle() {
+        XCTAssertFalse(heading(30, 0, from: CGPoint(x: 700, y: 435)), "inside it after too little travel")
+        XCTAssertTrue(heading(60, 0, from: CGPoint(x: 700, y: 435)))
+        XCTAssertFalse(heading(100, 0, from: CGPoint(x: 1050, y: 435)), "it began where it would be put")
+        XCTAssertFalse(heading(0, 0))
     }
 }
 
@@ -560,6 +644,19 @@ final class AutoRectangleSnapModeTests: XCTestCase {
         func dragBegan(_ drag: SnapDrag) { calls.append("began") }
         func dragEnded() { calls.append("ended") }
         func windowResized(_ drag: SnapDrag) { calls.append("resized") }
+    }
+
+    /// A mode with no target anywhere, which remembers the prior target it was told of.
+    private final class Empty: SnapMode {
+        let id = "empty"
+        let displayName = "Empty"
+        var priors: [SnapTarget?] = []
+        var offered: SnapTarget?
+
+        func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? {
+            priors.append(prior)
+            return offered
+        }
     }
 
     private final class Manager: SnappingManager {}
@@ -611,5 +708,150 @@ final class AutoRectangleSnapModeTests: XCTestCase {
         mode.dragEnded()
         mode.windowResized(unknown)
         XCTAssertEqual(changed.count, 2, "a drag whose window is not known reports nothing")
+    }
+
+    // MARK: - The offer
+
+    private struct Harness {
+        let mode: AutoRectangleSnapMode
+        let inner: Empty
+        let drag: SnapDrag
+        let offer: PlacementObserver.Offer
+        let right: SnapTarget
+    }
+
+    private var asked = 0
+    private var declined: [PlacementObserver.Offer] = []
+    private var mouseDown = false
+
+    /// A decorator over a mode with no targets, with the right half on offer for a window that starts on
+    /// the left, and a drag of that window begun.
+    private func makeHarness(offering: Bool = true) throws -> Harness {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let map = ObserverFixture.map(screen: screen)
+        var environment = PlacementObserver.Environment()
+        environment.positions = { map }
+        environment.bundleId = { _ in "com.example.editor" }
+        environment.siblingFrames = { _, _ in [] }
+        environment.isIgnoredApp = { _ in false }
+        environment.ownPid = 1
+        let observer = PlacementObserver(environment: environment, isLearning: { true }, record: { _ in })
+        observer.dragSuggestion = { _, map in map.entry(withId: "0/right") }
+        let element = ObservedTestWindow(id: 7)
+        element.appKitFrame = CGRect(x: 100, y: 235, width: 600, height: 400)
+        let offer = try XCTUnwrap(observer.offer(forDragOf: element))
+        asked = 0
+        declined = []
+        mouseDown = false
+        var hooks = AutoRectangleSnapMode.Hooks(windowChanged: { _ in })
+        hooks.offer = { [unowned self] _ in
+            self.asked += 1
+            return offering ? offer : nil
+        }
+        hooks.declined = { [unowned self] in self.declined.append($0) }
+        hooks.isPrimaryMouseButtonDown = { [unowned self] in self.mouseDown }
+        let inner = Empty()
+        let mode = AutoRectangleSnapMode(inner, hooks: hooks)
+        let drag = SnapDrag(manager: Manager(), windowId: 7, windowElement: element)
+        mode.dragBegan(drag)
+        return Harness(mode: mode, inner: inner, drag: drag, offer: offer,
+                       right: SnapTarget(screen: screen, placement: .frame(ObserverFixture.right)))
+    }
+
+    /// The cursor after the window, grabbed at (300, 600), has been dragged by `dx`.
+    private func cursor(_ dx: CGFloat, _ dy: CGFloat = 0) -> CGPoint {
+        CGPoint(x: 300 + dx, y: 600 + dy)
+    }
+
+    func testTheOfferIsTheTargetOnlyWhileTheWindowHeadsForIt() throws {
+        let harness = try makeHarness()
+        let mode = harness.mode
+        XCTAssertNil(mode.target(at: cursor(0), drag: harness.drag, prior: nil))
+        XCTAssertNil(mode.target(at: cursor(200), drag: harness.drag, prior: nil), "its middle is still left of the position")
+        XCTAssertEqual(mode.target(at: cursor(400), drag: harness.drag, prior: nil), harness.right)
+        XCTAssertEqual(mode.target(at: cursor(500), drag: harness.drag, prior: harness.right), harness.right)
+        XCTAssertNil(mode.target(at: cursor(400, 600), drag: harness.drag, prior: harness.right), "turned away upward")
+        XCTAssertNil(mode.target(at: cursor(-200), drag: harness.drag, prior: nil), "dragged the other way")
+        XCTAssertEqual(asked, 1, "the offer is asked for once in a drag")
+        XCTAssertEqual(mode.previewRect(for: harness.right, window: Window(id: 7, rect: .zero), drag: harness.drag),
+                       ObserverFixture.right, "the footprint is the inner mode's for that target")
+    }
+
+    func testTheInnerModesTargetWins() throws {
+        let harness = try makeHarness()
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let own = SnapTarget(screen: screen, placement: .action(.maximize), previewOrigin: .t)
+        XCTAssertNil(harness.mode.target(at: cursor(0), drag: harness.drag, prior: nil))
+        harness.inner.offered = own
+        XCTAssertEqual(harness.mode.target(at: cursor(400), drag: harness.drag, prior: nil), own, "though the window heads for the offer")
+        harness.inner.offered = nil
+        XCTAssertEqual(harness.mode.target(at: cursor(410), drag: harness.drag, prior: own), harness.right)
+    }
+
+    func testTheInnerModeIsNotToldOfTheOfferAsThePriorTarget() throws {
+        let harness = try makeHarness()
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let own = SnapTarget(screen: screen, placement: .action(.maximize), previewOrigin: .t)
+        _ = harness.mode.target(at: cursor(0), drag: harness.drag, prior: own)
+        _ = harness.mode.target(at: cursor(400), drag: harness.drag, prior: nil)
+        _ = harness.mode.target(at: cursor(420), drag: harness.drag, prior: harness.right)
+        _ = harness.mode.target(at: cursor(-100), drag: harness.drag, prior: harness.right)
+        _ = harness.mode.target(at: cursor(-120), drag: harness.drag, prior: nil)
+        XCTAssertEqual(harness.inner.priors, [own, nil, nil, nil, nil])
+    }
+
+    func testWithNothingOnOfferItIsTheInnerModeAndAsksOnce() throws {
+        let harness = try makeHarness(offering: false)
+        for dx in [0, 200, 400, 500] as [CGFloat] {
+            XCTAssertNil(harness.mode.target(at: cursor(dx), drag: harness.drag, prior: nil))
+        }
+        XCTAssertEqual(asked, 1)
+
+        // Each drag is asked about afresh, and a drag whose window is not known is not asked about.
+        harness.mode.dragEnded()
+        harness.mode.dragBegan(harness.drag)
+        _ = harness.mode.target(at: cursor(0), drag: harness.drag, prior: nil)
+        XCTAssertEqual(asked, 2)
+        harness.mode.dragEnded()
+        let unknown = SnapDrag(manager: harness.drag.manager, windowId: nil, windowElement: nil)
+        harness.mode.dragBegan(unknown)
+        XCTAssertNil(harness.mode.target(at: cursor(400), drag: unknown, prior: nil))
+        XCTAssertEqual(asked, 2)
+    }
+
+    func testEscapeOverAnOfferDeclinesItAndAReleaseDoesNot() throws {
+        var harness = try makeHarness()
+        _ = harness.mode.target(at: cursor(0), drag: harness.drag, prior: nil)
+        _ = harness.mode.target(at: cursor(400), drag: harness.drag, prior: nil)
+        harness.mode.dragEnded()
+        XCTAssertTrue(declined.isEmpty, "let go over the offer: taken")
+
+        harness = try makeHarness()
+        _ = harness.mode.target(at: cursor(0), drag: harness.drag, prior: nil)
+        _ = harness.mode.target(at: cursor(400), drag: harness.drag, prior: nil)
+        mouseDown = true
+        harness.mode.dragEnded()
+        XCTAssertEqual(declined.map(\.entry.id), ["0/right"], "ended with the button held: Escape")
+
+        harness = try makeHarness()
+        _ = harness.mode.target(at: cursor(0), drag: harness.drag, prior: nil)
+        _ = harness.mode.target(at: cursor(400), drag: harness.drag, prior: nil)
+        _ = harness.mode.target(at: cursor(-200), drag: harness.drag, prior: harness.right)
+        mouseDown = true
+        harness.mode.dragEnded()
+        XCTAssertTrue(declined.isEmpty, "Escape with no offer showing declines nothing")
+    }
+
+    /// What `target(at:)` costs on each mouse event of a drag, with an offer to weigh: the baseline for
+    /// the plan's step 5.
+    func testTargetCost() throws {
+        let harness = try makeHarness()
+        let points = (0..<1000).map { cursor(CGFloat($0)) }
+        _ = harness.mode.target(at: cursor(0), drag: harness.drag, prior: nil)
+        measure {
+            for point in points {
+                _ = harness.mode.target(at: point, drag: harness.drag, prior: nil)
+            }
+        }
     }
 }

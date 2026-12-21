@@ -24,7 +24,16 @@ final class AutoRectangleTests: XCTestCase {
         }
     }
 
-    private final class Manager: SnappingManager {}
+    private final class Manager: SnappingManager {
+        override func unsnapRestore(windowId: CGWindowID, currentRect: CGRect, cursorLoc: CGPoint?) {}
+    }
+
+    /// A mode with no target anywhere, so that the only target a drag can have is Auto-Rectangle's.
+    private final class EmptyMode: SnapMode {
+        let id = "test-empty"
+        let displayName = "Test Empty"
+        func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? { nil }
+    }
 
     /// A model that is sure of the position it saw last: nothing like decayed counts.
     private final class LastSeenModel: LearningModel {
@@ -54,8 +63,15 @@ final class AutoRectangleTests: XCTestCase {
     private var reports: [String] = []
     private var frontWindow: AccessibilityElement?
     private var placements: [(windowId: CGWindowID?, target: SnapTarget)] = []
+    private var mouseDown = false
     private var savedDecorator: ((SnapMode) -> SnapMode)?
     private var savedSnappingEnabled: Bool?
+    private var savedMode: String?
+    private var savedModifiers = 0
+    private var savedHaptic: Bool?
+    private var savedRegistered: [SnapMode] = []
+    private var savedActions: [CGWindowID: RectangleAction] = [:]
+    private var savedRestoreRects: [CGWindowID: CGRect] = [:]
     private var made: [AutoRectangle] = []
 
     private let rest = PlacementObserver.settleDelay * 2
@@ -77,8 +93,17 @@ final class AutoRectangleTests: XCTestCase {
         savedDecorator = SnapModes.decorator
         SnapModes.decorator = nil
         savedSnappingEnabled = Defaults.windowSnapping.enabled
-        // A manager made here listens for no events.
+        savedMode = Defaults.snapMode.value
+        savedModifiers = Defaults.snapModifiers.value
+        savedHaptic = Defaults.hapticFeedbackOnSnap.enabled
+        savedRegistered = SnapModes.registered
+        savedActions = AppDelegate.windowHistory.lastRectangleActions
+        savedRestoreRects = AppDelegate.windowHistory.restoreRects
+        // A manager made here listens for no events: the tests hand it each one.
         Defaults.windowSnapping.enabled = false
+        Defaults.hapticFeedbackOnSnap.enabled = false
+        Defaults.snapModifiers.value = 0
+        mouseDown = false
     }
 
     override func tearDown() {
@@ -86,6 +111,12 @@ final class AutoRectangleTests: XCTestCase {
         made = []
         SnapModes.decorator = savedDecorator
         Defaults.windowSnapping.enabled = savedSnappingEnabled
+        Defaults.snapMode.value = savedMode
+        Defaults.snapModifiers.value = savedModifiers
+        Defaults.hapticFeedbackOnSnap.enabled = savedHaptic
+        SnapModes.registered = savedRegistered
+        AppDelegate.windowHistory.lastRectangleActions = savedActions
+        AppDelegate.windowHistory.restoreRects = savedRestoreRects
         try? FileManager.default.removeItem(at: directory)
         super.tearDown()
     }
@@ -98,7 +129,7 @@ final class AutoRectangleTests: XCTestCase {
         observer.siblingFrames = { _, _ in [] }
         observer.isIgnoredApp = { _ in false }
         observer.schedule = { [unowned self] in self.scheduler.schedule($0, $1) }
-        observer.isPrimaryMouseButtonDown = { false }
+        observer.isPrimaryMouseButtonDown = { [unowned self] in self.mouseDown }
         observer.now = { [unowned self] in Date(timeIntervalSince1970: 9000 + self.scheduler.time) }
         observer.ownPid = 1
         observer.place = { [unowned self] window, windowId, target in
@@ -332,10 +363,17 @@ final class AutoRectangleTests: XCTestCase {
         XCTAssertTrue(placements.isEmpty)
         let context = PlacementContext(bundleId: "com.example.editor", arrangement: "arr", time: Date())
         XCTAssertNil(auto.suggestion(for: context, in: ObserverFixture.map(screen: screen)))
+        XCTAssertEqual(auto.dragSuggestion(for: context, in: ObserverFixture.map(screen: screen))?.id, "0/right",
+                       "Ask offers in a drag, where the footprint is the question")
 
         configuration.setting = .always
         center.post(name: .configImported, object: nil)
         XCTAssertEqual(auto.suggestion(for: context, in: ObserverFixture.map(screen: screen))?.id, "0/right")
+        XCTAssertEqual(auto.dragSuggestion(for: context, in: ObserverFixture.map(screen: screen))?.id, "0/right")
+
+        configuration.setting = .learnOnly
+        center.post(name: .configImported, object: nil)
+        XCTAssertNil(auto.dragSuggestion(for: context, in: ObserverFixture.map(screen: screen)))
     }
 
     func testAWrongPlacementStopsBeingMade() {
@@ -355,6 +393,106 @@ final class AutoRectangleTests: XCTestCase {
 
         open(21)
         XCTAssertEqual(placements.count, 1, "one move away takes the position under the threshold")
+    }
+
+    // MARK: - Offering in a drag
+
+    private func mouse(_ type: CGEventType, at point: CGPoint) throws -> NSEvent {
+        let cgEvent = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left))
+        return try XCTUnwrap(NSEvent(cgEvent: cgEvent))
+    }
+
+    /// An Auto-Rectangle that has seen nine windows of the editor go to the right half, in a snap mode
+    /// with no targets of its own, and a manager holding a window of the editor that has begun to move.
+    private func midDrag(setting: AutoRectangleSetting) throws -> (auto: AutoRectangle, manager: Manager, window: ObservedTestWindow) {
+        let empty = EmptyMode()
+        SnapModes.registered = [SnapModes.rectangle, empty]
+        Defaults.snapMode.value = empty.id
+        configuration.setting = setting
+        let auto = make()
+        auto.start()
+        for id in 1...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+
+        let manager = Manager()
+        manager.beginNativeDrag()
+        let dragged = window(CGWindowID.max - 5, at: CGRect(x: 100, y: 235, width: 600, height: 400))
+        manager.windowElement = dragged
+        manager.windowId = dragged.getWindowId()
+        manager.initialWindowRect = dragged.frame.offsetBy(dx: -30, dy: -20)
+        return (auto, manager, dragged)
+    }
+
+    /// Where the cursor is once the window, grabbed at its title bar, has been dragged right by `dx`.
+    private func grabbed(_ dx: CGFloat) -> CGPoint {
+        CGPoint(x: 300 + dx, y: 600).screenFlipped
+    }
+
+    func testADragHeadingForTheLearnedPositionShowsItAndAReleaseSnapsThere() throws {
+        for setting in [AutoRectangleSetting.ask, .always] {
+            let (auto, manager, dragged) = try midDrag(setting: setting)
+            let before = try XCTUnwrap(auto.learner).log.observations.count
+
+            manager.handle(event: try mouse(.leftMouseDragged, at: grabbed(0)))
+            XCTAssertTrue(manager.windowMoving)
+            XCTAssertNil(manager.currentSnapTarget, "\(setting)")
+            manager.handle(event: try mouse(.leftMouseDragged, at: grabbed(200)))
+            XCTAssertNil(manager.currentSnapTarget, "not there yet")
+            manager.handle(event: try mouse(.leftMouseDragged, at: grabbed(400)))
+            XCTAssertEqual(manager.currentSnapTarget, SnapTarget(screen: screen, placement: .frame(ObserverFixture.right)), "\(setting)")
+            XCTAssertEqual(manager.box?.realIsVisible, true, "the footprint shows it")
+            XCTAssertTrue(dragged.writes.isEmpty, "nothing moves before the release")
+
+            manager.handle(event: try mouse(.leftMouseUp, at: grabbed(400)))
+            XCTAssertEqual(dragged.writes, [ObserverFixture.right])
+            scheduler.advance(by: rest)
+            let observations = try XCTUnwrap(auto.learner).log.observations
+            XCTAssertEqual(observations.count, before + 1, "taking the offer is a placement by hand")
+            XCTAssertEqual(observations.last?.weights, ["0/right": 1])
+            XCTAssertEqual(observations.last?.kind, .placedByHand)
+            auto.stop()
+        }
+    }
+
+    func testADragThatHeadsElsewhereOrInLearnOnlyIsOfferedNothing() throws {
+        var (_, manager, dragged) = try midDrag(setting: .always)
+        manager.handle(event: try mouse(.leftMouseDragged, at: grabbed(0)))
+        manager.handle(event: try mouse(.leftMouseDragged, at: grabbed(-90)))
+        XCTAssertNil(manager.currentSnapTarget)
+        manager.handle(event: try mouse(.leftMouseUp, at: grabbed(-90)))
+        XCTAssertTrue(dragged.writes.isEmpty)
+        made.forEach { $0.stop() }
+
+        (_, manager, dragged) = try midDrag(setting: .learnOnly)
+        manager.handle(event: try mouse(.leftMouseDragged, at: grabbed(0)))
+        manager.handle(event: try mouse(.leftMouseDragged, at: grabbed(400)))
+        XCTAssertNil(manager.currentSnapTarget, "Learn only places nothing")
+        manager.handle(event: try mouse(.leftMouseUp, at: grabbed(400)))
+        XCTAssertTrue(dragged.writes.isEmpty)
+    }
+
+    func testEscapeOverTheOfferDeclinesItAndItIsNotOfferedAgain() throws {
+        let (auto, manager, dragged) = try midDrag(setting: .always)
+        let learner = try XCTUnwrap(auto.learner)
+        manager.handle(event: try mouse(.leftMouseDragged, at: grabbed(0)))
+        manager.handle(event: try mouse(.leftMouseDragged, at: grabbed(400)))
+        XCTAssertNotNil(manager.currentSnapTarget)
+
+        mouseDown = true
+        let escape = try XCTUnwrap(NSEvent(cgEvent: try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))))
+        manager.handle(event: escape)
+        XCTAssertNil(manager.currentSnapTarget)
+        XCTAssertEqual(learner.log.observations.last?.kind, .declined)
+        XCTAssertEqual(learner.log.observations.last?.weights, ["0/right": 1])
+
+        mouseDown = false
+        manager.handle(event: try mouse(.leftMouseUp, at: grabbed(400)))
+        XCTAssertTrue(dragged.writes.isEmpty, "the window stays where it was let go")
+        scheduler.advance(by: rest)
+        XCTAssertEqual(learner.log.observations.suffix(2).map(\.kind), [.declined, .placedByHand])
+
+        let context = PlacementContext(bundleId: "com.example.editor", arrangement: "arr", time: Date())
+        XCTAssertNil(auto.dragSuggestion(for: context, in: ObserverFixture.map(screen: screen)), "one decline is enough")
     }
 
     // MARK: - Files

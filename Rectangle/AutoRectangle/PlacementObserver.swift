@@ -57,6 +57,19 @@ final class PlacementObserver {
     /// leave it where it is.
     var suggestion: ((PlacementContext, PositionMap) -> PositionMap.Entry?)?
 
+    /// Asked once about each window that is dragged: the position to offer while the window heads for
+    /// it, or nil to offer none.
+    var dragSuggestion: ((PlacementContext, PositionMap) -> PositionMap.Entry?)?
+
+    /// A position offered for a window that is being dragged.
+    struct Offer {
+        let entry: PositionMap.Entry
+        /// The window's frame when the drag began, in AppKit screen coordinates.
+        let windowFrame: CGRect
+        /// What is recorded if the offer is declined.
+        fileprivate let declined: PlacementObservation
+    }
+
     private(set) var recent: [PlacementContext.Placement] = []
     /// The latest request to observe each window; an older one that is still waiting gives way to it.
     private var waiting: [CGWindowID: UUID] = [:]
@@ -133,8 +146,34 @@ final class PlacementObserver {
         }
     }
 
-    private func observe(_ window: AccessibilityElement, windowId: CGWindowID?, frame: CGRect, opened wasOpened: Bool) {
-        guard isLearning(), let pid = window.pid else { return }
+    /// The position to offer while `window` is dragged, when `dragSuggestion` gives one for it; nil for a
+    /// window that is not observed, and for one that rests at that position as the drag begins.
+    func offer(forDragOf window: AccessibilityElement) -> Offer? {
+        guard isLearning(), let dragSuggestion else { return nil }
+        window.setMessagingTimeout(Self.probeTimeout)
+        let frame = window.frame
+        window.setMessagingTimeout(0)
+        guard !frame.isNull, let seen = see(window, windowId: window.getWindowId(), frame: frame),
+              let entry = dragSuggestion(seen.observation.context, seen.map),
+              seen.observation.restingPosition() != entry.id else { return nil }
+        var declined = seen.observation
+        declined.weights = [entry.id: 1]
+        declined.kind = .declined
+        return Offer(entry: entry, windowFrame: frame.screenFlipped, declined: declined)
+    }
+
+    /// The user turned `offer` down: that counts against its position.
+    func declined(_ offer: Offer) {
+        guard isLearning() else { return }
+        var observation = offer.declined
+        observation.context.time = environment.now()
+        commit(observation)
+    }
+
+    /// `window` at `frame` as an observation of a placement by hand, with the positions it was made
+    /// among; nil for a window that is not observed, and when the active snap mode lists no positions.
+    private func see(_ window: AccessibilityElement, windowId: CGWindowID?, frame: CGRect) -> (observation: PlacementObservation, map: PositionMap)? {
+        guard let pid = window.pid else { return nil }
         window.setMessagingTimeout(Self.probeTimeout)
         let candidate = NewWindowActionPolicy.Candidate(pid: pid, bundleIdentifier: environment.bundleId(pid),
                                                         windowId: windowId, isStandardWindow: window.isStandardWindow,
@@ -145,17 +184,21 @@ final class PlacementObserver {
         guard resizable, let bundleId = candidate.bundleIdentifier,
               NewWindowActionPolicy.shouldApply(candidate, ownPid: environment.ownPid, isIgnoredApp: environment.isIgnoredApp,
                                                 alreadyHandled: { _ in false }),
-              let map = environment.positions() else { return }
+              let map = environment.positions() else { return nil }
+        let siblings = environment.siblingFrames(pid, windowId).compactMap { map.restingPosition(of: $0.screenFlipped) }
+        let context = PlacementContext(bundleId: bundleId, arrangement: map.arrangement, siblings: siblings,
+                                       recent: recent, time: environment.now())
+        return (PlacementObservation(context: context, positions: map.ids, weights: map.weights(of: frame.screenFlipped),
+                                     kind: .placedByHand), map)
+    }
+
+    private func observe(_ window: AccessibilityElement, windowId: CGWindowID?, frame: CGRect, opened wasOpened: Bool) {
+        guard isLearning(), let (observation, map) = see(window, windowId: windowId, frame: frame) else { return }
         if let windowId {
             guard lastObserved[windowId] != frame else { return }
             lastObserved[windowId] = frame
         }
-
-        let siblings = environment.siblingFrames(pid, windowId).compactMap { map.restingPosition(of: $0.screenFlipped) }
-        let context = PlacementContext(bundleId: bundleId, arrangement: map.arrangement, siblings: siblings,
-                                       recent: recent, time: environment.now())
-        let observation = PlacementObservation(context: context, positions: map.ids,
-                                               weights: map.weights(of: frame.screenFlipped), kind: .placedByHand)
+        let context = observation.context
         guard wasOpened else {
             if let windowId {
                 opened.removeValue(forKey: windowId)

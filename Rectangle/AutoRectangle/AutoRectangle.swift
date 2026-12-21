@@ -82,6 +82,7 @@ final class AutoRectangle {
                                          isLearning: { [weak self] in self?.isLearning == true },
                                          record: { [weak self] in self?.record($0) })
         observer.suggestion = { [weak self] in self?.suggestion(for: $0, in: $1) }
+        observer.dragSuggestion = { [weak self] in self?.dragSuggestion(for: $0, in: $1) }
         self.observer = observer
         newWindows = NewWindowActionManager(
             ownPid: environment.observer.ownPid,
@@ -163,7 +164,11 @@ final class AutoRectangle {
 
     private func layer(over inner: SnapMode) -> SnapMode {
         if let layer, layer.inner === inner { return layer }
-        let mode = AutoRectangleSnapMode(inner) { [weak self] in self?.observer?.windowChanged($0) }
+        var hooks = AutoRectangleSnapMode.Hooks(windowChanged: { [weak self] in self?.observer?.windowChanged($0) })
+        hooks.offer = { [weak self] in self?.observer?.offer(forDragOf: $0) }
+        hooks.declined = { [weak self] in self?.observer?.declined($0) }
+        hooks.isPrimaryMouseButtonDown = environment.observer.isPrimaryMouseButtonDown
+        let mode = AutoRectangleSnapMode(inner, hooks: hooks)
         layer = mode
         return mode
     }
@@ -185,7 +190,18 @@ final class AutoRectangle {
     /// The position a window that has just opened is put at: the likeliest, when the setting is Always and
     /// the model is sure enough of it.
     func suggestion(for context: PlacementContext, in map: PositionMap) -> PositionMap.Entry? {
-        guard isLearning, configuration.setting == .always, let learner,
+        configuration.setting == .always ? likeliest(for: context, in: map) : nil
+    }
+
+    /// The position offered while a window is dragged toward it: the likeliest, when the setting is Ask or
+    /// Always and the model is sure enough of it. In a drag the footprint is the question, and letting go
+    /// over it the answer.
+    func dragSuggestion(for context: PlacementContext, in map: PositionMap) -> PositionMap.Entry? {
+        configuration.setting == .ask || configuration.setting == .always ? likeliest(for: context, in: map) : nil
+    }
+
+    private func likeliest(for context: PlacementContext, in map: PositionMap) -> PositionMap.Entry? {
+        guard isLearning, let learner,
               let choice = configuration.thresholds.choice(among: learner.predictions(for: context, among: map.ids))
         else { return nil }
         return map.entry(withId: choice.position)

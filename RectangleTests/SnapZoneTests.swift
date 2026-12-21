@@ -340,6 +340,98 @@ final class ZoneLayoutEditingTests: XCTestCase {
         }
     }
 
+    func testEveningSpacesColumnsAndRows() throws {
+        let columns = ZoneLayout(zones: [zone(0, 0, 2000, 10000), zone(2000, 0, 5000, 10000), zone(5000, 0, 10000, 10000)])
+        XCTAssertEqual(columns.evening(zonesAt: [0, 1, 2], axis: .vertical), .columns(3))
+        XCTAssertNil(columns.evening(zonesAt: [0, 1, 2], axis: .horizontal), "columns have one step down")
+        // Two of the three: the edge between them goes to the middle of the two, the third keeps its size.
+        XCTAssertEqual(columns.evening(zonesAt: [0, 1], axis: .vertical)?.zones.map(\.maxX), [2500, 5000, 10000])
+        XCTAssertEqual(columns.evening(zonesAt: [1, 2], axis: .vertical)?.zones.map(\.maxX), [2000, 6000, 10000])
+
+        let rows = ZoneLayout(zones: [zone(0, 0, 10000, 6000), zone(0, 6000, 10000, 9000), zone(0, 9000, 10000, 10000)])
+        XCTAssertEqual(rows.evening(zonesAt: [0, 1, 2], axis: .horizontal), .rows(3))
+        XCTAssertNil(rows.evening(zonesAt: [0, 1, 2], axis: .vertical))
+    }
+
+    func testEveningASubsetLeavesTheRestAlone() throws {
+        // A column on the left and three rows on the right.
+        let layout = ZoneLayout(zones: [zone(0, 0, 4000, 10000), zone(4000, 0, 10000, 2000),
+                                        zone(4000, 2000, 10000, 5000), zone(4000, 5000, 10000, 10000)])
+        let evened = try XCTUnwrap(layout.evening(zonesAt: [1, 2, 3], axis: .horizontal))
+        XCTAssertEqual(evened.zones, [zone(0, 0, 4000, 10000), zone(4000, 0, 10000, 3333),
+                                      zone(4000, 3333, 10000, 6666), zone(4000, 6666, 10000, 10000)])
+        XCTAssertNil(layout.evening(zonesAt: [1, 2, 3], axis: .vertical), "the three rows have one step across")
+        // The column and one row, across: the line between them runs the whole height, so every row moves.
+        XCTAssertEqual(layout.evening(zonesAt: [0, 1], axis: .vertical)?.zones.map(\.minX), [0, 5000, 5000, 5000])
+    }
+
+    func testEveningMovesWholeDividersThatTouchAChosenZone() throws {
+        // Three columns over two rows, each line running the whole height.
+        let cuts = [0, 2000, 5000, 10000]
+        let sixZones = ZoneLayout(zones: [0, 5000].flatMap { top in
+            (0..<3).map { self.zone(cuts[$0], top, cuts[$0 + 1], top + 5000) }
+        })
+        let evened = try XCTUnwrap(sixZones.evening(zonesAt: [0, 1, 2], axis: .vertical))
+        XCTAssertEqual(evened.zones.map(\.maxX), [3333, 6666, 10000, 3333, 6666, 10000],
+                       "the bottom row is on the same dividers, so it moves with the top")
+
+        // Three rows, the top and the bottom one cut at 4000: two dividers at one position.
+        let twoDividers = ZoneLayout(zones: [zone(0, 0, 4000, 3000), zone(4000, 0, 10000, 3000), zone(0, 3000, 10000, 7000),
+                                             zone(0, 7000, 4000, 10000), zone(4000, 7000, 10000, 10000)])
+        XCTAssertEqual(twoDividers.dividers().filter { $0.axis == .vertical }.count, 2)
+        let top = try XCTUnwrap(twoDividers.evening(zonesAt: [0, 1], axis: .vertical))
+        XCTAssertEqual(top.zones.map(\.maxX), [5000, 10000, 10000, 4000, 10000], "the bottom divider touches no chosen zone")
+        XCTAssertEqual(top.zones.map(\.minX), [0, 5000, 0, 0, 4000])
+
+        // Each row's own line moves to its own third.
+        let offset = try XCTUnwrap(offsetRows.evening(zonesAt: [0, 1, 2, 3], axis: .vertical))
+        XCTAssertEqual(offset.zones, [zone(0, 0, 3333, 5000), zone(3333, 0, 10000, 5000),
+                                      zone(0, 5000, 6666, 10000), zone(6666, 5000, 10000, 10000)])
+    }
+
+    func testEveningRefused() throws {
+        XCTAssertNil(ZoneLayout.columns(3).evening(zonesAt: [0, 1, 2], axis: .vertical), "already even")
+        XCTAssertNil(ZoneLayout.columns(3).evening(zonesAt: [1], axis: .vertical), "one zone has one step")
+        XCTAssertNil(ZoneLayout.columns(3).evening(zonesAt: [], axis: .vertical))
+        XCTAssertNil(ZoneLayout.columns(3).evening(zonesAt: [0, 3], axis: .vertical), "3 is not a zone")
+        XCTAssertNil(ZoneLayout.columns(3).evening(zonesAt: [-1, 0, 1], axis: .vertical))
+        XCTAssertNil(grid.evening(zonesAt: [0, 1, 2, 3], axis: .vertical))
+        XCTAssertNil(grid.evening(zonesAt: [0, 1, 2, 3], axis: .horizontal))
+
+        // The line at 8000 runs the whole height. Evening the top row would take it to 6666, left of the
+        // edge at 7400 of the bottom zone that ends on it.
+        let blocked = ZoneLayout(zones: [zone(0, 0, 2000, 5000), zone(2000, 0, 8000, 5000), zone(8000, 0, 10000, 5000),
+                                         zone(0, 5000, 7400, 10000), zone(7400, 5000, 8000, 10000), zone(8000, 5000, 10000, 10000)])
+        XCTAssertNoThrow(try blocked.validate())
+        XCTAssertNil(blocked.evening(zonesAt: [0, 1, 2], axis: .vertical))
+        // The same with that edge at 6400: the zone would keep its sides in order but be 266 wide.
+        var squeezed = blocked
+        squeezed.zones[3].maxX = 6400
+        squeezed.zones[4].minX = 6400
+        XCTAssertNoThrow(try squeezed.validate())
+        XCTAssertNil(squeezed.evening(zonesAt: [0, 1, 2], axis: .vertical))
+        XCTAssertNotNil(squeezed.evening(zonesAt: [0, 1], axis: .vertical), "the line at 2000 alone is free to move")
+
+        // Seven columns of 500 and an eighth of 6500.
+        var narrow = ZoneLayout(zones: [zone(0, 0, 3500, 10000), zone(3500, 0, 10000, 10000)])
+        for index in 0..<6 {
+            narrow = try XCTUnwrap(narrow.splitting(zoneAt: index, axis: .vertical, at: 500 * (index + 1)))
+        }
+        XCTAssertEqual(narrow.zones.count, 8)
+        XCTAssertNil(narrow.evening(zonesAt: Set(0..<7), axis: .vertical), "500 each, already even")
+        XCTAssertNotNil(narrow.evening(zonesAt: Set(0..<8), axis: .vertical), "1250 each")
+    }
+
+    func testEveningAPinwheelSpacesItsLines() throws {
+        var layout = try pinwheel()
+        layout = layout.moving(divider(.vertical, 3000, 3000, 10000), to: 2000).layout
+        XCTAssertNoThrow(try layout.validate())
+        let evened = try XCTUnwrap(layout.evening(zonesAt: Set(layout.zones.indices), axis: .vertical))
+        XCTAssertNoThrow(try evened.validate())
+        XCTAssertEqual(Set(evened.zones.flatMap { [$0.minX, $0.maxX] }), [0, 3333, 6666, 10000])
+        XCTAssertEqual(Set(layout.zones.flatMap { [$0.minX, $0.maxX] }), [0, 2000, 7000, 10000])
+    }
+
     /// SplitMix64: the same sequence on every run.
     private struct Generator {
         var state: UInt64
@@ -393,6 +485,36 @@ final class ZoneLayoutEditingTests: XCTestCase {
         XCTAssertGreaterThan(splits, 20)
         XCTAssertGreaterThan(merges, 20)
         XCTAssertGreaterThan(mostZones, 5, "the walk reached layouts with many zones")
+    }
+
+    func testRandomEveningStaysValid() throws {
+        var generator = Generator(state: 8)
+        var layout = ZoneLayout.columns(2)
+        var evened = 0, refused = 0
+        for step in 0..<400 {
+            let before = layout
+            if layout.zones.count < 9 {
+                let axis: ZoneAxis = generator.next(below: 2) == 0 ? .vertical : .horizontal
+                layout = layout.splitting(zoneAt: generator.next(below: layout.zones.count), axis: axis,
+                                          at: generator.next(below: ZoneLayout.unit + 1)) ?? layout
+            } else if let pair = layout.mergeablePairs().first {
+                layout = try XCTUnwrap(layout.merging(pair))
+            }
+            let chosen = Set(layout.zones.indices.filter { _ in generator.next(below: 2) == 0 })
+            let axis: ZoneAxis = generator.next(below: 2) == 0 ? .vertical : .horizontal
+            if let result = layout.evening(zonesAt: chosen, axis: axis) {
+                XCTAssertNoThrow(try result.validate(), "step \(step), \(chosen) \(axis) of \(layout.zones)")
+                XCTAssertEqual(result.zones.count, layout.zones.count)
+                XCTAssertNotEqual(result, layout)
+                layout = result
+                evened += 1
+            } else {
+                refused += 1
+            }
+            XCTAssertNoThrow(try layout.validate(), "step \(step), from \(before.zones)")
+        }
+        XCTAssertGreaterThan(evened, 30)
+        XCTAssertGreaterThan(refused, 30)
     }
 }
 

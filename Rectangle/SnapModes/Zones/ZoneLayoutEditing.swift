@@ -123,6 +123,32 @@ extension ZoneLayout {
         return split
     }
 
+    /// The layout with the zones at `indexes` spaced evenly across the lines of `axis`: `.vertical` evens
+    /// their widths, `.horizontal` their heights. Of the distinct edges those zones have on that axis, the
+    /// first and last stay and the ones between are put at equal steps. Each divider at an edge between
+    /// that has one of the zones on it moves whole, carrying every zone on it; a divider at the same
+    /// position with none of them on it stays. A zone that reaches over several steps is as wide as they are.
+    /// Nil when an index is not a zone, there are fewer than two steps, nothing would move, or the result
+    /// would not be a valid layout.
+    func evening(zonesAt indexes: Set<Int>, axis: ZoneAxis) -> ZoneLayout? {
+        guard indexes.allSatisfy(zones.indices.contains) else { return nil }
+        let edges = Set(indexes.flatMap { [zones[$0].across(axis).min, zones[$0].across(axis).max] }).sorted()
+        let steps = edges.count - 1
+        guard steps >= 2, let first = edges.first, let last = edges.last else { return nil }
+        var target: [Int: Int] = [:]
+        for (step, edge) in edges.enumerated() { target[edge] = first + (last - first) * step / steps }
+
+        var evened = self
+        for divider in dividers() where divider.axis == axis {
+            guard let position = target[divider.position], position != divider.position else { continue }
+            let (before, after) = zones(on: divider)
+            guard !indexes.isDisjoint(with: before + after) else { continue }
+            for index in before { evened.zones[index].setAcross(axis, max: position) }
+            for index in after { evened.zones[index].setAcross(axis, min: position) }
+        }
+        return evened != self && evened.isValid ? evened : nil
+    }
+
     /// The rect two zones make together when they share one whole edge; nil otherwise.
     private func union(_ first: Zone, _ second: Zone) -> Zone? {
         for axis in [ZoneAxis.vertical, .horizontal] {

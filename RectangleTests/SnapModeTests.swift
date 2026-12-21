@@ -16,6 +16,7 @@ final class SnapModeTests: XCTestCase {
         var previews = 0
         var began = 0
         var ended = 0
+        var resized: [CGWindowID?] = []
 
         func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? {
             cursors.append(cursor)
@@ -32,6 +33,7 @@ final class SnapModeTests: XCTestCase {
 
         func dragBegan(_ drag: SnapDrag) { began += 1 }
         func dragEnded() { ended += 1 }
+        func windowResized(_ drag: SnapDrag) { resized.append(drag.windowId) }
     }
 
     private final class WindowElement: AccessibilityElement {
@@ -413,6 +415,51 @@ final class SnapModeTests: XCTestCase {
         XCTAssertEqual(mode.ended, ended + 1)
     }
 
+    // MARK: - Resizes
+
+    func testAResizeIsToldToTheModeOnReleaseAndIsNoDrag() throws {
+        let mode = HalfMode()
+        use(mode)
+        let manager = Manager()
+        manager.beginNativeDrag()
+        let element = WindowElement(AXUIElementCreateSystemWide())
+        manager.windowElement = element
+        manager.windowId = windowId
+        // The bottom right corner has been pulled out: the size differs and two edges stay where they were.
+        manager.initialWindowRect = CGRect(origin: element.currentFrame.origin, size: CGSize(width: 700, height: 500))
+        let at = try points()
+
+        manager.handle(event: try mouse(.leftMouseDragged, at: at.inside))
+        XCTAssertFalse(manager.windowMoving)
+        XCTAssertTrue(mode.resized.isEmpty, "nothing until the release")
+        manager.handle(event: try mouse(.leftMouseDragged, at: at.alsoInside))
+        manager.handle(event: try mouse(.leftMouseUp, at: at.alsoInside))
+        XCTAssertEqual(mode.resized, [windowId])
+        XCTAssertEqual([mode.began, mode.ended], [0, 0], "a resize is no drag")
+        XCTAssertTrue(mode.cursors.isEmpty, "and asks for no target")
+        XCTAssertTrue(element.writes.isEmpty)
+
+        // The next gesture starts clean: a click that changes nothing is no resize.
+        manager.beginNativeDrag()
+        manager.windowElement = element
+        manager.windowId = windowId
+        manager.initialWindowRect = element.currentFrame
+        manager.handle(event: try mouse(.leftMouseDragged, at: at.inside))
+        manager.handle(event: try mouse(.leftMouseUp, at: at.inside))
+        XCTAssertEqual(mode.resized, [windowId])
+    }
+
+    func testAMoveIsNoResize() throws {
+        let mode = HalfMode()
+        use(mode)
+        let (manager, _) = managerMidDrag()
+        let at = try points()
+        manager.handle(event: try mouse(.leftMouseDragged, at: at.outside))
+        manager.handle(event: try mouse(.leftMouseUp, at: at.outside))
+        XCTAssertEqual([mode.began, mode.ended], [1, 1])
+        XCTAssertTrue(mode.resized.isEmpty)
+    }
+
     // MARK: - The decorator
 
     /// A mode over another: the inner mode's target where it has one, and its own everywhere else.
@@ -444,6 +491,10 @@ final class SnapModeTests: XCTestCase {
         func dragEnded() {
             ended += 1
             inner.dragEnded()
+        }
+
+        func windowResized(_ drag: SnapDrag) {
+            inner.windowResized(drag)
         }
     }
 

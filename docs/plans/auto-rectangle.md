@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#6](https://github.com/tomlin256/Rectangle/issues/6).
 
-Status: approved 2026-12-21; in progress, steps 1 to 6 done; step 7 needs the app installed and a week of use.
+Status: approved 2026-12-21; in progress, steps 1 to 6 done; step 7 begun: installed 2026-12-21, the week of Learn only ends 2026-12-28.
 
 ## Goal
 
@@ -188,6 +188,11 @@ one (Bayesian over the sequence of placements, say) is a second implementation, 
      they are checked by hand in step 7.
 7. Install, a week of Learn only on this Mac, then the plan's Outcome with the hit rate measured by replaying
    the week's log, and the log's size on disk.
+   - Installed 2026-12-21 from the commit after step 6, with `autoRectangle` unset, so Learn only.
+   - Still to do, by hand in the installed app: under Ask, that the panel's buttons take a click while
+     another application is frontmost and that the chord answers; the burst of windows an application
+     restores at launch, and how long a placement takes after a window opens.
+   - Still to do, from 2026-12-28: the Outcome.
 
 ## Self-review
 

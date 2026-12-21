@@ -76,8 +76,21 @@ final class SnapPeekManager: SnapPeekDragListening {
     private weak var snapping: SnappingManager?
     /// The mode whose content is showing.
     private var shownMode: SnapPeekProviding?
+    private var dragging = false
 
     var isShown: Bool { trigger.isShown }
+
+    /// While set, as during zone editing, the peek is down and no event brings it up.
+    var isSuspended = false {
+        didSet {
+            guard isSuspended != oldValue else { return }
+            hold?.cancel()
+            hold = nil
+            if trigger.isShown { hide() }
+            trigger = SnapPeekTrigger()
+            dragging = false
+        }
+    }
 
     init(presenter: SnapPeekPresenting = SnapPeekPresenter.shared,
          scheduler: SnapPeekScheduling = MainQueuePeekScheduler(),
@@ -116,21 +129,34 @@ final class SnapPeekManager: SnapPeekDragListening {
         switch event.type {
         case .flagsChanged: handle(.flags(event.modifierFlags))
         case .keyDown: handle(.keyDown)
-        case .leftMouseDown, .rightMouseDown: handle(.mouseDown)
+        case .leftMouseDown, .rightMouseDown:
+            // A click on the peek's own Edit button is the button's, and must find it still there.
+            if !(event.window is SnapPeekEditPanel) { handle(.mouseDown) }
         case .mouseMoved, .leftMouseDragged: cursorMoved()
         default: break
         }
     }
 
     func dragBegan(alwaysShow: Bool) {
+        guard !isSuspended else { return }
+        dragging = true
         handle(.dragBegan(alwaysShow: alwaysShow))
     }
 
     func dragEnded() {
         handle(.dragEnded)
+        dragging = false
+    }
+
+    /// The Edit button was clicked: the peek goes down and the mode's editor opens.
+    func editRequested() {
+        guard let mode = shownMode as? SnapModeEditing else { return }
+        handle(.mouseDown)
+        mode.beginEditing()
     }
 
     func handle(_ event: SnapPeekTrigger.Event) {
+        guard !isSuspended else { return }
         let settings = settings()
         let config = SnapPeekTrigger.Config(enabled: settings.enabled, modifiers: settings.modifiers)
         for effect in trigger.handle(event, config: config) {
@@ -163,6 +189,12 @@ final class SnapPeekManager: SnapPeekDragListening {
         // has no peek.
         guard let snapping, !snapping.isFullScreen, let mode = activeMode() as? SnapPeekProviding else { return }
         shownMode = mode
+        // The Edit button is offered when the mouse is free to click it.
+        if !dragging, let editing = mode as? SnapModeEditing {
+            presenter.edit = (editing.editTitle, { [weak self] in self?.editRequested() })
+        } else {
+            presenter.edit = nil
+        }
         mode.peekWillShow()
         present(mode)
         if mode.peekFollowsCursor, motion == nil {

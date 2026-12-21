@@ -131,11 +131,74 @@ final class SnapPeekWindow: NSWindow {
     }
 }
 
+/// A button that takes a click from either mouse button: Control is often held when it is clicked, and
+/// Control with the left button counts as the right one.
+final class SnapPeekEditButton: NSView {
+    var title = "" { didSet { needsDisplay = true; invalidateIntrinsicContentSize() } }
+    var action: (() -> Void)?
+
+    private var label: NSAttributedString {
+        NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                                                      .foregroundColor: NSColor.white])
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let size = label.size()
+        return NSSize(width: ceil(size.width) + 28, height: ceil(size.height) + 12)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { action?() }
+    override func rightMouseDown(with event: NSEvent) { action?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+        NSColor.controlAccentColor.setFill()
+        path.fill()
+        let size = label.size()
+        label.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+    }
+}
+
+/// The small window that holds the peek's Edit button. It takes clicks without becoming key or bringing
+/// the app forward.
+final class SnapPeekEditPanel: NSPanel {
+    let button = SnapPeekEditButton()
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isReleasedWhenClosed = false
+        level = NSWindow.Level(rawValue: FootprintStyle.previewLevel.rawValue + 1)
+        collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenAuxiliary]
+        animationBehavior = .none
+        contentView = button
+    }
+
+    override var canBecomeKey: Bool { false }
+
+    /// Shows the button near the top of `screen`, centred.
+    func show(title: String, action: @escaping () -> Void, on screen: NSScreen) {
+        button.title = title
+        button.action = action
+        let size = button.intrinsicContentSize
+        let visible = screen.visibleFrame
+        setFrame(CGRect(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 24,
+                        width: size.width, height: size.height), display: true)
+        orderFrontRegardless()
+    }
+}
+
 /// The peek windows, one per screen, made when first needed.
 final class SnapPeekPresenter: SnapPeekPresenting {
     static let shared = SnapPeekPresenter()
 
     private(set) var windows: [NSScreen: SnapPeekWindow] = [:]
+    /// Made the first time an Edit button is shown.
+    private(set) var editPanel: SnapPeekEditPanel?
+    var edit: (title: String, action: () -> Void)?
 
     func show(_ contents: [(screen: NSScreen, content: SnapPeekContent)]) {
         let shown = Set(contents.map(\.screen))
@@ -152,9 +215,20 @@ final class SnapPeekPresenter: SnapPeekPresenting {
             windows[screen] = window
             window.show(content, on: screen)
         }
+        // The button goes on the screen the cursor is on, where it is quickest to reach.
+        let cursor = NSEvent.mouseLocation
+        let screens = contents.map(\.screen)
+        if let edit, let screen = screens.first(where: { NSMouseInRect(cursor, $0.frame, false) }) ?? screens.first {
+            let panel = editPanel ?? SnapPeekEditPanel()
+            editPanel = panel
+            panel.show(title: edit.title, action: edit.action, on: screen)
+        } else {
+            editPanel?.orderOut(nil)
+        }
     }
 
     func hide() {
         for window in windows.values { window.orderOut(nil) }
+        editPanel?.orderOut(nil)
     }
 }

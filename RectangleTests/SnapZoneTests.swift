@@ -596,9 +596,13 @@ final class RecordingPeekPresenter: SnapPeekPresenting {
     var shows: [[(screen: NSScreen, content: SnapPeekContent)]] = []
     var hides = 0
     var isShown = false
+    var edit: (title: String, action: () -> Void)?
+    /// The title of the Edit button offered at each show; nil where none was.
+    var editTitles: [String?] = []
 
     func show(_ contents: [(screen: NSScreen, content: SnapPeekContent)]) {
         shows.append(contents)
+        editTitles.append(edit?.title)
         isShown = true
     }
 

@@ -226,6 +226,7 @@ struct SnapAreaSettingsView: View {
     var body: some View {
         Form {
             SnapModeSection()
+            SnapModeExtraSections()
 
             // General Toggles
             Section {

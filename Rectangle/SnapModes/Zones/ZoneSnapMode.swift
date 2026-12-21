@@ -1,10 +1,10 @@
 /// ZoneSnapMode.swift
 
-import Cocoa
+import SwiftUI
 
 /// Zones that tile each display: a window dragged over a zone fills it when released. While a window is
 /// dragged, every zone of every display is shown in the peek.
-final class ZoneSnapMode: SnapMode, SnapPeekProviding {
+final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapModeSettingsProviding {
     static let shared = ZoneSnapMode()
 
     /// A display as the mode needs it. `usableFrame` is what the zones tile.
@@ -43,15 +43,28 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding {
     private let displays: () -> [Display]
     private let gap: () -> Gap
     private let peek: () -> SnapPeekDragListening
+    private let editor: () -> ZoneEditing
 
     init(store: ZoneStore = .shared,
          displays: @escaping () -> [Display] = { NSScreen.screens.map(Display.init) },
          gap: @escaping () -> Gap = { .current },
-         peek: @escaping () -> SnapPeekDragListening = { SnapPeekManager.shared }) {
+         peek: @escaping () -> SnapPeekDragListening = { SnapPeekManager.shared },
+         editor: @escaping () -> ZoneEditing = { ZoneEditor.shared }) {
         self.store = store
         self.displays = displays
         self.gap = gap
         self.peek = peek
+        self.editor = editor
+    }
+
+    var editTitle: String { String(localized: "Edit Zones…") }
+
+    func beginEditing() {
+        editor().begin()
+    }
+
+    func settingsSection() -> AnyView {
+        AnyView(ZoneSettingsSection(mode: self))
     }
 
     func layout(of display: Display) -> ZoneLayout {
@@ -95,6 +108,19 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding {
 
     func dragEnded() {
         peek().dragEnded()
+    }
+}
+
+/// Zone mode's part of the Snap Areas pane: the way into the editor.
+struct ZoneSettingsSection: View {
+    let mode: ZoneSnapMode
+
+    var body: some View {
+        Section {
+            Button(mode.editTitle) { mode.beginEditing() }
+        } footer: {
+            Text("Each display has its own zones. Drag a window to see them, and release it over a zone to fill it.")
+        }
     }
 }
 

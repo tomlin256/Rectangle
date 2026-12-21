@@ -46,6 +46,9 @@ struct SnapPeekContent: Equatable {
 
 /// Shows peek content on displays. `SnapPeekPresenter` is the one that draws; tests use their own.
 protocol SnapPeekPresenting: AnyObject {
+    /// When set, the next `show` also offers an Edit button with this title, which runs the action.
+    var edit: (title: String, action: () -> Void)? { get set }
+
     /// Shows `contents`, each on its screen, and clears every other screen.
     func show(_ contents: [(screen: NSScreen, content: SnapPeekContent)])
     func hide()

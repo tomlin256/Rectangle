@@ -385,6 +385,30 @@ unless a step names another file.
   `testSettingsModelReadsWritesAndSyncs`.
 - Done: the tests pass; on the installed build, Rob switches to Zone mode, resizes, splits and combines zones on
   the Studio Display, saves, and a dragged window fills the new zones.
+- Outcome: the code is done and the build is installed.
+  - The two capabilities are `SnapModeEditing` (`editTitle`, `beginEditing()`) and `SnapModeSettingsProviding`
+    (`settingsSection()`), in `SnapModes/SnapModeCapabilities.swift`. Like the peek's, they are this fork's and
+    not part of the interface on `snap-modes`.
+  - `ZoneEditorModel` holds one display's working copy, the hit test, the snap positions and undo; a whole drag of
+    a divider is one step of undo. `ZoneEditorSession` saves every display's changed layout on Done. `ZoneEditor`
+    opens one `ZoneEditorWindow` per screen; a layout that cannot be saved is reported in an alert and the editor
+    stays open.
+  - In the editor: drag an edge to resize, click to split with an upright line, Shift-click to split across,
+    click the ⊕ on a shared edge to combine, Command held to place without snapping. Undo is Command+Z, Done is
+    Return, Cancel is Escape, and Reset puts back the standard layout.
+  - The peek is suspended while the editor is open (`SnapPeekManager.isSuspended`), and offers no Edit button
+    during a drag, when the mouse is busy.
+  - The status menu item is `SnapModeMenu`, placed before "Ignore frontmost.app" when the menu opens, hidden in a
+    mode with no editor. The pane's sections are `SnapModeExtraSections`, and there are three peek settings, not
+    two: the switch, the modifier keys and the hold delay.
+  - Upstream files edited: one line each in `AppDelegate.swift` and `SnapAreaSettingsView.swift`.
+  - Tests, 19 in `SnapZoneEditorTests.swift`. `testModeSettingsExportAndShowForActiveMode` became
+    `testActiveModeFollowsTheSetting` and `testZoneModeOpensItsEditorAndHasSettings`; the export of the settings
+    is `SettingsCatalogTests`' from Step 4. Besides those planned: `testGeometryAndLabels`,
+    `testHitFindsButtonThenDividerThenZone`, `testAClickOnTheEditButtonIsNotAClickElsewhere`,
+    `testSuspendedPeekShowsNothing`, `testMenuItemFollowsTheActiveMode`,
+    `testEditorOpensAWindowPerScreenSavesAndCloses` and `testEditorViewTurnsEventsIntoEdits`.
+  - Left for Rob, by hand on the installed build: the "Done" line above.
 
 ### Last step: docs and close
 

@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#5](https://github.com/tomlin256/Rectangle/issues/5).
 
-Status: approved 2026-12-21, in progress.
+Status: approved 2026-12-21; implemented and installed 2026-12-21; open until Rob's checks by hand pass.
 
 ## Goal
 
@@ -418,6 +418,42 @@ unless a step names another file.
   other work.
 - The Outcome holds the drafted text of the upstream feature request, for Rob to send or not.
 - tomlin256/Rectangle#5 is closed.
+- Outcome:
+  - The doc comments on `SnapMode` and `SnapModes.registered` have said both things since Step 1; `snap-modes`
+    is unchanged at its Step 5 state.
+  - `CLAUDE.md` has the `snap-modes` branch rule and where a mode's files go.
+  - tomlin256/Rectangle#5 stays open, against the line above: Steps 1, 5, 6 and 7 each end in a check by hand on
+    the installed build that is Rob's, and none has been made. The issue's comment lists them. It is closed when
+    they pass.
+  - Nothing was sent upstream. The feature request, as drafted for rxhanson/Rectangle:
+
+    > **Title:** A small interface for alternative drag-to-snap behaviours ("snap modes")
+    >
+    > Rectangle decides where a dragged window snaps in one place, `SnappingManager`, with the snap areas built
+    > in. I would like to propose a small interface that lets another way of choosing the target sit beside it,
+    > with today's behaviour as the default and only mode.
+    >
+    > What it is:
+    >
+    > - A `SnapMode` protocol with one required method: given the cursor position during a drag, return the
+    >   target (a window action, or a frame) or nothing. `SnappingManager` keeps doing everything else: finding
+    >   the window, telling a move from a resize, restoring the size on leaving a snap, the modifier keys, Escape,
+    >   the haptic tap, the footprint and placing the window.
+    > - `RectangleSnapMode`, which calls the existing `snapAreaContainingCursor` and `getBoxRect`, so the snap
+    >   areas behave exactly as they do now.
+    > - A `snapMode` setting, and a picker at the top of the Snap Areas pane that is hidden while there is only
+    >   one mode, so nothing changes for anyone.
+    >
+    > Size: 716 lines added and 39 removed over 7 files, of which 421 are tests and 211 are three new files.
+    > `SnappingManager.swift` changes by 80 lines added and 39 removed. The existing tests pass unedited, and new
+    > tests compare the mode's answers with `snapAreaContainingCursor` at the same points.
+    >
+    > Why: it would let ideas such as user-drawn zones be built and maintained outside the core, as one folder
+    > and one line that registers the mode, without further changes to `SnappingManager`. I have a zones mode
+    > built on it in my fork as a working example.
+    >
+    > The branch is `snap-modes` in tomlin256/Rectangle, cut from `main`. I know features are taken only by
+    > prior agreement, so I am asking before opening a pull request. I am glad to change the shape of it.
 
 ## Self-review
 

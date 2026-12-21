@@ -2,7 +2,8 @@
 
 Closes [tomlin256/Rectangle#11](https://github.com/tomlin256/Rectangle/issues/11).
 
-Status: approved 2026-12-21.
+Status: approved 2026-12-21; steps 1 to 4 implemented and the own build installed 2026-12-21. The check by hand
+in step 5 is still to do, and the issue stays open until it is.
 
 ## Goal
 
@@ -73,3 +74,15 @@ Each step ends with the gate in `CLAUDE.md` passing, then a checkpoint commit an
   injects it, and step 5 checks the real thing.
 - The skip applies to the Zones mode only. The Rectangle mode has free space already, so it gets no such key.
 - No milestone fits (the three are Auto-Rectangle and Local LLM); the issue has `enhancement` and `app`.
+
+## Outcome
+
+- Steps 1 to 4 are on `own-build`, step 3's edit to `SnappingManager.swift` by way of `snap-modes`. The gate
+  passed at each: 1139 tests at the last, with the tool's 26 and the signed Release build. On `snap-modes`,
+  upstream's test command passed with 860 tests.
+- Deviations, each noted where it applies above: no key is stored as -1, not 0; step 3 hands the manager a drag
+  event made from the key event, and moves no upstream code.
+- The own build is installed and running with the Zones mode active.
+- Left to do: step 5's check by hand, which needs a person at the keyboard and mouse. Drag with and without
+  Shift on each display; press and release Shift with the mouse still; Escape still cancels; pick another key
+  and None in the Snap Areas settings; the Rectangle mode is unchanged.

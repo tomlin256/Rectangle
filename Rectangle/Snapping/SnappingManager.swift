@@ -790,13 +790,13 @@ class SnappingManager {
     }
     
     /// The mode this drag snaps by: the one told that the drag began, or the active one before then.
-    private var snapMode: SnapMode { draggingSnapMode ?? SnapModes.active }
+    private var snapMode: SnapMode { draggingSnapMode ?? SnapModes.forDrags }
 
     private var snapDrag: SnapDrag { SnapDrag(manager: self, windowId: windowId, windowElement: windowElement) }
 
     private func beginSnapModeDrag() {
         guard draggingSnapMode == nil else { return }
-        let mode = SnapModes.active
+        let mode = SnapModes.forDrags
         draggingSnapMode = mode
         mode.dragBegan(snapDrag)
     }

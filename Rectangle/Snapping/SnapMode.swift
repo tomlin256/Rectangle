@@ -112,4 +112,14 @@ enum SnapModes {
     static func mode(withId id: String) -> SnapMode? {
         registered.first { $0.id == id }
     }
+
+    /// When set, a drag snaps by the mode this makes of the active mode in place of the active mode: a
+    /// mode that wraps it, to offer targets of its own or to hear of drags. The settings and `active` still
+    /// show the active mode. It is called on mouse events, so it has to be cheap.
+    static var decorator: ((SnapMode) -> SnapMode)?
+
+    /// The mode a drag snaps by: the active mode, or what `decorator` makes of it.
+    static var forDrags: SnapMode {
+        decorator?(active) ?? active
+    }
 }

@@ -1,6 +1,5 @@
 /// SettingsEditorView.swift
 
-#if OWN_BUILD
 import AppKit
 import SwiftUI
 
@@ -29,7 +28,7 @@ final class SettingsEditorWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 900, height: 600))
         window.center()
-        window.setFrameAutosaveName("OwnBuildSettingsEditor")
+        window.setFrameAutosaveName("SettingsEditor")
         super.init(window: window)
     }
 
@@ -126,4 +125,3 @@ private struct SettingValueField: View {
         row.enumCases.isEmpty ? row.kindName : "\(row.kindName): \(row.enumCases)"
     }
 }
-#endif

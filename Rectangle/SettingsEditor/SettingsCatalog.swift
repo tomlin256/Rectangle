@@ -1,6 +1,5 @@
 /// SettingsCatalog.swift
 
-#if OWN_BUILD
 import Foundation
 
 /// One setting the settings editor lists: the `Default` that holds it, how its value reads as text,
@@ -227,4 +226,3 @@ enum SettingsCatalog {
         .bool(Defaults.stackAllSkipConfirmation),
     ]
 }
-#endif

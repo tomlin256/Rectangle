@@ -77,13 +77,11 @@ struct AppSettingsView: View {
                     } label: {
                         Label("Export", systemImage: "square.and.arrow.up")
                     }
-#if OWN_BUILD
                     Button {
                         SettingsEditorWindowController.show()
                     } label: {
                         Label { Text(verbatim: "Edit…") } icon: { Image(systemName: "slider.horizontal.3") }
                     }
-#endif
                 }
 
                 Button("Restore Default Shortcuts & Snap Areas") {

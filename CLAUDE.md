@@ -33,7 +33,7 @@ Invariants:
 
 - `OWN_BUILD` is set for the own build and the gate's tests; under it the app never creates Sparkle's updater and
   shows no update controls. `RectangleTests/OwnBuildTests.swift` fails when the tests are built without it.
-  Upstream's lines are changed only inside `#if OWN_BUILD` fences, kept as small as the change needs.
+  `OWN_BUILD` fences only the updater and its controls; the fork's other code is unfenced.
 - The Accessibility grant (on macOS 27.2, Privacy & Security, "Device Control and Data Access") belongs to the
   installed app only. Signing every build with the same certificate keeps it across rebuilds; an ad hoc signature
   would lose it. The Debug test host (`com.knollsoft.Rectangle.debug`) must never hold it: with it, four upstream
@@ -50,7 +50,8 @@ Invariants:
 - `own-build` is `main` plus this fork's work: this file, `docs/`, the block at the end of `.gitignore`, and any
   change to the app. Work is committed and pushed here. Upstream arrives by merging `origin/main` into it, never by
   a rebase, since the branch is published.
-- An upstream file is edited only when a change needs it, since each edit can conflict at the next merge.
+- An upstream file is edited only when a change needs it, and as little as it needs, since each edit can conflict
+  at the next merge.
   `README.md` stays upstream's.
 
 ## Upstream Rectangle

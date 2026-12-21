@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#4](https://github.com/tomlin256/Rectangle/issues/4).
 
-Status: awaiting approval.
+Status: approved 2026-12-21, in progress.
 
 ## Goal
 
@@ -32,8 +32,24 @@ Read-only, on 2026-12-21 (`git grep -n OWN_BUILD`).
 ## Design
 
 - Delete each fence's `#if OWN_BUILD` and `#endif` lines; the code between them stays as it is.
-- Names keep their `OwnBuild` prefix (`OwnBuildSnapCorners`, `registerOwnBuildDefaults`, ...): they mark fork code
-  for `git grep`, and renaming them is churn the issue does not ask for.
+- Fork code drops `OwnBuild` from its names (added at Rob's request after the plan was written):
+
+  | Was | Becomes |
+  |---|---|
+  | `Rectangle/Snapping/OwnBuildSnapCorners.swift`, `enum OwnBuildSnapCorners` | `MenuBarSnapCorners.swift`, `enum MenuBarSnapCorners` |
+  | `Defaults.ownBuildArray`, `Defaults.registerOwnBuildDefaults()` | `Defaults.extraArray`, `Defaults.registerExtraDefaults()` |
+  | `Rectangle/SettingsWindow/OwnBuildCornerSnapSettings.swift` | `CornerSnapSettings.swift` |
+  | `OwnBuildCornerSnapSettingsModel`, `OwnBuildCornerSnapSection` | `CornerSnapSettingsModel`, `CornerSnapSection` |
+  | `RectangleTests/OwnBuildSnapCornerTests.swift`, `class OwnBuildSnapCornerTests` | `MenuBarSnapCornerTests.swift`, `class MenuBarSnapCornerTests` |
+  | window autosave name `"OwnBuildSettingsEditor"` | `"SettingsEditor"` |
+  | test key prefix `"ownBuild.settingsEditorTest."` | `"settingsEditorTest."` |
+
+  None of these collides with an upstream name (`git grep` on `origin/main`). The project uses synchronized
+  folders, so a renamed file needs no `project.pbxproj` edit. The settings editor window forgets its saved frame
+  once, at the first launch after the rename.
+- Two names keep `OwnBuild`, since each names the `OWN_BUILD` build itself rather than fork code:
+  `RectangleTests/OwnBuildTests.swift` tests that the build with `OWN_BUILD` has no updater, and `OwnBuildError` is
+  the error of `tools/own_build.py`.
 - Rejected: deleting upstream's updater lines outright, since every upstream change to them would then conflict.
 - Rejected: a test that scans the sources for stray fences. The rule is a convention for people writing changes,
   and `git grep OWN_BUILD` checks it in a second.
@@ -42,19 +58,22 @@ Read-only, on 2026-12-21 (`git grep -n OWN_BUILD`).
 
 Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a push.
 
-### Step 1: remove the fences, and the rule
+### Step 1: remove the fences and the `OwnBuild` names, and the rule
 
 - Remove the 12 fences listed above under whole-file and call-site.
+- Rename as in the table above (`git mv` for the files).
 - `CLAUDE.md`, Invariants: replace "Upstream's lines are changed only inside `#if OWN_BUILD` fences, kept as small
   as the change needs." with: `OWN_BUILD` fences only the updater and its controls; other fork code is unfenced,
   and an upstream file is edited only when a change needs it, and as little as it needs.
-- Tests: none new or changed beyond the fence lines; the existing `SettingValueTests`, the catalog tests,
+- Tests: none new; the test files change only by the fence lines and the renames; the existing `SettingValueTests`, the catalog tests,
   `OwnBuildSnapCornerTests` and `OwnBuildTests` cover the code, which does not change.
 - Done when:
   - `git grep -n "OWN_BUILD" -- Rectangle RectangleTests` lists only `AppDelegate.swift` (the updater fence),
     `AppSettingsView.swift` (two `#if !OWN_BUILD`) and `OwnBuildTests.swift`.
-  - The gate passes, with the same number of XCTest cases run as before the change (counted from the
-    `xcodebuild test` summary on the commit before).
+  - `git grep -n -i ownbuild -- Rectangle RectangleTests` lists only `OwnBuildTests` and comments that name the
+    `OWN_BUILD` build.
+  - The gate passes, with the same number of XCTest cases run as before the change: 881 (3 skipped), measured on
+    the plan's commit.
   - `xcodebuild build-for-testing` without `OWN_BUILD` (`SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG`,
     `-derivedDataPath build/debug-nofence-macos-arm64`) succeeds, showing the unfenced code compiles in upstream's
     configuration. Its tests are not run: `OwnBuildTests` fails there by design.
@@ -74,7 +93,7 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
 ### Risks
 
 - A merge conflict on a call site is as likely after as before: the fences never kept a conflict away, they only
-  made fork lines easy to find. `git diff origin/main` and the `OwnBuild` names still do that.
+  made fork lines easy to find. `git diff origin/main` still does that.
 - Losing the fences loses the option of building upstream's app plus nothing of the fork from this branch. No one
   builds that; upstream's own release is that build.
 - The 8 fence lines removed from 4 upstream files (`AppDelegate.swift`, `SnappingManager.swift`,

@@ -1,12 +1,11 @@
-/// OwnBuildCornerSnapSettings.swift
+/// CornerSnapSettings.swift
 
-#if OWN_BUILD
 import SwiftUI
 
 /// The Snap Areas pane's corner settings: `cornerSnapAreaBelowMenuBar` and `cornerSnapAreaSize`.
 /// Both are read live by snapping, so a change applies to the next drag.
 @Observable
-final class OwnBuildCornerSnapSettingsModel {
+final class CornerSnapSettingsModel {
     static let cornerSizeRange: ClosedRange<Float> = 5...200
 
     var belowMenuBar: Bool {
@@ -55,17 +54,16 @@ final class OwnBuildCornerSnapSettingsModel {
     }
 }
 
-/// The section `SnapAreaSettingsView` shows for `OwnBuildCornerSnapSettingsModel`.
-struct OwnBuildCornerSnapSection: View {
-    @State private var model = OwnBuildCornerSnapSettingsModel()
+/// The section `SnapAreaSettingsView` shows for `CornerSnapSettingsModel`.
+struct CornerSnapSection: View {
+    @State private var model = CornerSnapSettingsModel()
 
     var body: some View {
         Section {
             Toggle("Top corners start below the menu bar", isOn: $model.belowMenuBar)
-            Stepper(value: $model.cornerSize, in: OwnBuildCornerSnapSettingsModel.cornerSizeRange, step: 5) {
+            Stepper(value: $model.cornerSize, in: CornerSnapSettingsModel.cornerSizeRange, step: 5) {
                 Text("Corner snap area size: \(Int(model.cornerSize.rounded())) pt")
             }
         }
     }
 }
-#endif

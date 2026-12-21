@@ -1,17 +1,16 @@
-/// OwnBuildSnapCornerTests.swift
+/// MenuBarSnapCornerTests.swift
 
 import XCTest
 @testable import Rectangle
 
-#if OWN_BUILD
 /// Top corner snap areas that start below the menu bar.
-final class OwnBuildSnapCornerTests: XCTestCase {
+final class MenuBarSnapCornerTests: XCTestCase {
     private let frame = CGRect(x: 0, y: 0, width: 1440, height: 900)
     private let margins = NSEdgeInsets(top: 5, left: 5, bottom: 5, right: 5)
 
     private func corner(_ x: CGFloat, _ y: CGFloat, inset: CGFloat = 30,
                         in frame: CGRect? = nil) -> Directional? {
-        OwnBuildSnapCorners.topCorner(at: CGPoint(x: x, y: y), frame: frame ?? self.frame, topInset: inset,
+        MenuBarSnapCorners.topCorner(at: CGPoint(x: x, y: y), frame: frame ?? self.frame, topInset: inset,
                                       margins: margins, cornerSize: 20)
     }
 
@@ -61,19 +60,19 @@ final class OwnBuildSnapCornerTests: XCTestCase {
     func testTopInsetDerivation() {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
         // Menu bar 30 pt, Dock at the bottom.
-        XCTAssertEqual(OwnBuildSnapCorners.topInset(screenFrame: screen,
+        XCTAssertEqual(MenuBarSnapCorners.topInset(screenFrame: screen,
                                                     visibleFrame: CGRect(x: 0, y: 70, width: 1440, height: 800)), 30)
         // Auto-hidden menu bar, or a display without one.
-        XCTAssertEqual(OwnBuildSnapCorners.topInset(screenFrame: screen, visibleFrame: screen), 0)
+        XCTAssertEqual(MenuBarSnapCorners.topInset(screenFrame: screen, visibleFrame: screen), 0)
         // A visible frame above the screen's top never gives a negative inset.
-        XCTAssertEqual(OwnBuildSnapCorners.topInset(screenFrame: screen,
+        XCTAssertEqual(MenuBarSnapCorners.topInset(screenFrame: screen,
                                                     visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 910)), 0)
         // Dock on the left side changes only the visible frame's left edge.
-        XCTAssertEqual(OwnBuildSnapCorners.topInset(screenFrame: screen,
+        XCTAssertEqual(MenuBarSnapCorners.topInset(screenFrame: screen,
                                                     visibleFrame: CGRect(x: 60, y: 0, width: 1380, height: 875)), 25)
         // A notched display's taller menu bar, on a screen offset from the origin.
         let notched = CGRect(x: -1512, y: 100, width: 1512, height: 982)
-        XCTAssertEqual(OwnBuildSnapCorners.topInset(screenFrame: notched,
+        XCTAssertEqual(MenuBarSnapCorners.topInset(screenFrame: notched,
                                                     visibleFrame: CGRect(x: -1512, y: 100, width: 1512, height: 944)), 38)
     }
 
@@ -83,7 +82,7 @@ final class OwnBuildSnapCornerTests: XCTestCase {
         let screen = try XCTUnwrap(NSScreen.screens.first)
         let point = CGPoint(x: screen.frame.minX + 1, y: screen.frame.maxY)
         Defaults.cornerSnapAreaBelowMenuBar.enabled = false
-        XCTAssertNil(OwnBuildSnapCorners.topCorner(at: point, on: screen, margins: margins))
+        XCTAssertNil(MenuBarSnapCorners.topCorner(at: point, on: screen, margins: margins))
 
         let offset = CGRect(x: 1440, y: 0, width: 1440, height: 900)
         XCTAssertNil(corner(1439, 890, in: offset))
@@ -110,8 +109,8 @@ final class OwnBuildSnapCornerTests: XCTestCase {
 
         // The test host's launch registered it.
         XCTAssertEqual(Defaults.array.filter { $0.key == key }.count, 1)
-        Defaults.registerOwnBuildDefaults()
-        Defaults.registerOwnBuildDefaults()
+        Defaults.registerExtraDefaults()
+        Defaults.registerExtraDefaults()
         XCTAssertEqual(Defaults.array.filter { $0.key == key }.count, 1)
 
         Defaults.cornerSnapAreaBelowMenuBar.enabled = false
@@ -136,7 +135,7 @@ final class OwnBuildSnapCornerTests: XCTestCase {
         Defaults.cornerSnapAreaBelowMenuBar.enabled = true
         Defaults.cornerSnapAreaSize.value = 20
         let center = NotificationCenter()
-        let model = OwnBuildCornerSnapSettingsModel(center: center)
+        let model = CornerSnapSettingsModel(center: center)
         XCTAssertTrue(model.belowMenuBar)
         XCTAssertEqual(model.cornerSize, 20)
 
@@ -175,9 +174,9 @@ final class OwnBuildSnapCornerTests: XCTestCase {
         edgeDefaults.forEach { $0.value = 5 }
         Defaults.cornerSnapAreaSize.value = 20
         guard let screen = NSScreen.screens.first(where: {
-            OwnBuildSnapCorners.topInset(screenFrame: $0.frame, visibleFrame: $0.visibleFrame) > 0
+            MenuBarSnapCorners.topInset(screenFrame: $0.frame, visibleFrame: $0.visibleFrame) > 0
         }) else { throw XCTSkip("no screen shows a menu bar") }
-        let inset = OwnBuildSnapCorners.topInset(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
+        let inset = MenuBarSnapCorners.topInset(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
         let manager = SnappingManager()
         // Just below the menu bar, inside the left corner's width.
         let location = CGPoint(x: screen.frame.minX + 10, y: screen.frame.maxY - inset - 2)
@@ -187,4 +186,3 @@ final class OwnBuildSnapCornerTests: XCTestCase {
         XCTAssertNotEqual(manager.directionalLocationOfCursor(loc: location, screen: screen), .tl)
     }
 }
-#endif

@@ -1,6 +1,5 @@
 /// SettingsEditorModel.swift
 
-#if OWN_BUILD
 import Foundation
 import Observation
 
@@ -106,4 +105,3 @@ final class SettingsEditorModel {
         entry.extraNotification?.post(center: notificationCenter)
     }
 }
-#endif

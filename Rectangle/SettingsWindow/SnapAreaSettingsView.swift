@@ -260,9 +260,7 @@ struct SnapAreaSettingsView: View {
                     Toggle("Prevent Mission Control from triggering while dragging", isOn: $viewModel.preventMissionControlDragging)
                 }
             }
-#if OWN_BUILD
-            OwnBuildCornerSnapSection()
-#endif
+            CornerSnapSection()
 
             // Landscape Inline Section
             Section {

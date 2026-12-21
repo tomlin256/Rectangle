@@ -4,7 +4,6 @@ import SwiftUI
 import XCTest
 @testable import Rectangle
 
-#if OWN_BUILD
 /// The settings editor's values and catalog, with the catalog checked against the source it copies.
 final class SettingValueTests: XCTestCase {
 
@@ -130,7 +129,7 @@ final class SettingValueTests: XCTestCase {
 
 /// Keys no real setting uses, for settings the tests make.
 enum SettingsEditorTestKeys {
-    static let prefix = "ownBuild.settingsEditorTest."
+    static let prefix = "settingsEditorTest."
 
     static func fresh() -> String { prefix + UUID().uuidString }
 
@@ -506,4 +505,3 @@ final class SettingsEditorViewTests: XCTestCase {
         XCTAssertTrue(window.contentViewController is NSHostingController<SettingsEditorView>)
     }
 }
-#endif

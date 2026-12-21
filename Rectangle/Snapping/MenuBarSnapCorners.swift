@@ -1,6 +1,5 @@
-/// OwnBuildSnapCorners.swift
+/// MenuBarSnapCorners.swift
 
-#if OWN_BUILD
 import Cocoa
 
 extension Defaults {
@@ -9,19 +8,19 @@ extension Defaults {
     static let cornerSnapAreaBelowMenuBar = BoolDefault(key: "cornerSnapAreaBelowMenuBar", defaultValue: true)
 
     /// This fork's settings that export and import with the configuration file.
-    static let ownBuildArray: [Default] = [cornerSnapAreaBelowMenuBar]
+    static let extraArray: [Default] = [cornerSnapAreaBelowMenuBar]
 
-    /// Adds `ownBuildArray` to `array`, once however often it is called. Called at launch before the
+    /// Adds `extraArray` to `array`, once however often it is called. Called at launch before the
     /// configuration file is loaded.
-    static func registerOwnBuildDefaults() {
+    static func registerExtraDefaults() {
         let listed = Set(array.map(\.key))
-        array.append(contentsOf: ownBuildArray.filter { !listed.contains($0.key) })
+        array.append(contentsOf: extraArray.filter { !listed.contains($0.key) })
     }
 }
 
 /// Top corner detection that measures from the bottom of the menu bar rather than the top of the screen.
 /// It runs before `SnapEdgeDetection` and gives nil wherever upstream's detection applies unchanged.
-enum OwnBuildSnapCorners {
+enum MenuBarSnapCorners {
 
     /// How far the top of `visibleFrame` sits below the top of `screenFrame`: the menu bar, plus the
     /// notch on a display that has one. Zero when the menu bar is hidden or on another display.
@@ -50,4 +49,3 @@ enum OwnBuildSnapCorners {
                          margins: margins, cornerSize: Defaults.cornerSnapAreaSize.cgFloat)
     }
 }
-#endif

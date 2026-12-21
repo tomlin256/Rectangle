@@ -1,6 +1,5 @@
 /// SettingValue.swift
 
-#if OWN_BUILD
 import Foundation
 
 /// How the settings editor reads, checks and shows one setting's value as text.
@@ -142,4 +141,3 @@ struct SettingValue {
         }
     }
 }
-#endif

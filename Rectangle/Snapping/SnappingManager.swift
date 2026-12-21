@@ -172,6 +172,8 @@ class SnappingManager {
     }
     /// The mode that was told this drag began, and is told when it ends.
     private var draggingSnapMode: SnapMode?
+    /// The current mouse gesture has resized the window it holds.
+    private var windowResizing = false
     var dragPrevY: Double?
     var dragRestrictionExpirationTimestamp: UInt64 = 0
     var dragRestrictionExpired: Bool { DispatchTime.now().uptimeMilliseconds > dragRestrictionExpirationTimestamp }
@@ -441,11 +443,13 @@ class SnappingManager {
                     }
                 }
             }
+            if windowResizing, !windowMoving, !nativeGesture.cancelled { snapMode.windowResized(snapDrag) }
             endSnapModeDrag()
             finishNativeSizeRestore()
             windowElement = nil
             windowId = nil
             windowMoving = false
+            windowResizing = false
             initialWindowRect = nil
             initialWindowServerRect = nil
             initialCursorLocation = nil
@@ -483,8 +487,11 @@ class SnappingManager {
                         unsnapRestore(windowId: windowId, currentRect: geometry.currentFrame, cursorLoc: event.cgEvent?.location)
                     }
                 }
-                else if geometry.isResizing, let windowId {
-                    AppDelegate.windowHistory.lastRectangleActions.removeValue(forKey: windowId)
+                else if geometry.isResizing {
+                    windowResizing = true
+                    if let windowId {
+                        AppDelegate.windowHistory.lastRectangleActions.removeValue(forKey: windowId)
+                    }
                 }
             }
             if windowMoving {
@@ -667,6 +674,7 @@ class SnappingManager {
         windowElement = nil
         windowId = nil
         windowMoving = false
+        windowResizing = false
         initialWindowRect = nil
         initialWindowServerRect = nil
         initialCursorLocation = nil

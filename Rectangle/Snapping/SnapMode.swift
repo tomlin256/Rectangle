@@ -74,6 +74,9 @@ protocol SnapMode: AnyObject {
 
     /// The drag that `dragBegan` announced is over, whether or not the window snapped.
     func dragEnded()
+
+    /// The mouse has let go of a window it resized. `drag` is that window; no `dragBegan` announced it.
+    func windowResized(_ drag: SnapDrag)
 }
 
 extension SnapMode {
@@ -85,6 +88,8 @@ extension SnapMode {
     func dragBegan(_ drag: SnapDrag) {}
 
     func dragEnded() {}
+
+    func windowResized(_ drag: SnapDrag) {}
 }
 
 /// The snap modes this build has, and the one in use.

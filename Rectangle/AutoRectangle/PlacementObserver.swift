@@ -2,10 +2,12 @@
 
 import Cocoa
 
-/// Turns a window that was moved, resized or opened into an observation, once the window is at rest.
+/// Turns a window that was moved, resized or opened into an observation, once the window is at rest, and
+/// puts a window that has just opened at the position `suggestion` gives for it.
 ///
-/// Only ordinary windows that can be resized are observed, and none of an ignored application. The same
-/// window at the same place is observed once.
+/// Only ordinary windows that can be resized are observed or placed, and none of an ignored application.
+/// The same window at the same place is observed once. A window that was placed here is not observed
+/// there: only what the user does counts, so that a placement does not teach the model to make it again.
 final class PlacementObserver {
 
     /// What the observer reads from outside itself.
@@ -26,6 +28,8 @@ final class PlacementObserver {
         var isPrimaryMouseButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
         var now: () -> Date = { Date() }
         var ownPid: pid_t = ProcessInfo.processInfo.processIdentifier
+        /// Puts a window at a target.
+        var place: (AccessibilityElement, CGWindowID?, SnapTarget) -> Void = PlacementObserver.place
     }
 
     /// How long a window has to keep its frame to be at rest.
@@ -36,6 +40,10 @@ final class PlacementObserver {
     static let mouseWaits = 200
     /// How long a window that has just opened is left for the user to move, before where it opened counts.
     static let openGrace: TimeInterval = 20
+    /// How long after a window was placed here a move of it elsewhere counts against the position.
+    static let movedAwayWindow: TimeInterval = 10
+    /// How much of a position a window has to overlap to be at it already.
+    static let atPosition = 0.99
     /// How many placements a context remembers.
     static let recentLimit = 8
     /// Cap on each Accessibility read of a window, which runs on the main thread.
@@ -45,11 +53,17 @@ final class PlacementObserver {
     private let isLearning: () -> Bool
     private let record: (PlacementObservation) -> Void
 
+    /// Asked about each window that has just opened and is at rest: the position to put it at, or nil to
+    /// leave it where it is.
+    var suggestion: ((PlacementContext, PositionMap) -> PositionMap.Entry?)?
+
     private(set) var recent: [PlacementContext.Placement] = []
     /// The latest request to observe each window; an older one that is still waiting gives way to it.
     private var waiting: [CGWindowID: UUID] = [:]
     /// Windows that have opened and not been moved since, with what is recorded when their grace ends.
     private var opened: [CGWindowID: (token: UUID, observation: PlacementObservation)] = [:]
+    /// Windows that were placed here within `movedAwayWindow`, with the position each was put at.
+    private var placed: [CGWindowID: (token: UUID, position: SnapPosition.ID, observation: PlacementObservation)] = [:]
     private var lastObserved = LastFrames()
 
     init(environment: Environment = Environment(), isLearning: @escaping () -> Bool,
@@ -75,9 +89,11 @@ final class PlacementObserver {
         if let bundleId {
             recent.removeAll { $0.bundleId == bundleId }
             opened = opened.filter { $0.value.observation.context.bundleId != bundleId }
+            placed = placed.filter { $0.value.observation.context.bundleId != bundleId }
         } else {
             recent.removeAll()
             opened.removeAll()
+            placed.removeAll()
         }
     }
 
@@ -140,10 +156,24 @@ final class PlacementObserver {
                                        recent: recent, time: environment.now())
         let observation = PlacementObservation(context: context, positions: map.ids,
                                                weights: map.weights(of: frame.screenFlipped), kind: .placedByHand)
-        guard wasOpened, let windowId else {
-            if let windowId { opened.removeValue(forKey: windowId) }
+        guard wasOpened else {
+            if let windowId {
+                opened.removeValue(forKey: windowId)
+                // Moved elsewhere just after it was placed: the placement was not wanted.
+                if let was = placed.removeValue(forKey: windowId), observation.restingPosition() != was.position {
+                    var penalty = was.observation
+                    penalty.context.time = context.time
+                    commit(penalty)
+                }
+            }
             return commit(observation)
         }
+        if let entry = suggestion?(context, map), (observation.weights[entry.id] ?? 0) < Self.atPosition {
+            environment.place(window, windowId, entry.position.target)
+            if let windowId { remember(windowId, placedAt: entry.id, in: observation) }
+            return
+        }
+        guard let windowId else { return commit(observation) }
         let token = UUID()
         opened[windowId] = (token, observation)
         environment.schedule(Self.openGrace) { [weak self] in
@@ -157,8 +187,35 @@ final class PlacementObserver {
         }
     }
 
+    /// Keeps, for `movedAwayWindow`, what is recorded if the user moves the window away.
+    private func remember(_ windowId: CGWindowID, placedAt position: SnapPosition.ID, in observation: PlacementObservation) {
+        var penalty = observation
+        penalty.weights = [position: 1]
+        penalty.kind = .movedAway
+        let token = UUID()
+        placed[windowId] = (token, position, penalty)
+        environment.schedule(Self.movedAwayWindow) { [weak self] in
+            if self?.placed[windowId]?.token == token { self?.placed.removeValue(forKey: windowId) }
+        }
+    }
+
+    /// Puts `window` at `target`, as a window action does for a new window: without bringing it forward.
+    static func place(_ window: AccessibilityElement, windowId: CGWindowID?, at target: SnapTarget) {
+        switch target.placement {
+        case .action(let action):
+            NotificationCenter.default.post(name: action.notificationName,
+                                            object: ExecutionParameters(action, screen: target.screen, windowElement: window,
+                                                                        windowId: windowId, source: .newWindow, preservesFocus: true))
+        case .frame(let rect):
+            window.setFrame(rect.screenFlipped)
+            // Recorded as an action so that a drag of this window restores its size.
+            AppDelegate.windowHistory.recordAction(windowId: windowId, resultingRect: window.frame, action: .specified, subAction: nil)
+        }
+    }
+
     private func commit(_ observation: PlacementObservation) {
         record(observation)
+        guard !observation.isPenalty else { return }
         recent.append(PlacementContext.Placement(bundleId: observation.context.bundleId,
                                                  position: observation.restingPosition()))
         if recent.count > Self.recentLimit {

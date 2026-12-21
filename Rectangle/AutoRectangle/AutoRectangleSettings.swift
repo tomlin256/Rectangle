@@ -25,6 +25,13 @@ extension Defaults {
 
     /// How many observations the observation log keeps.
     static let autoRectangleLogCapacity = IntDefault(key: "autoRectangleLogCapacity", defaultValue: 5000)
+
+    /// How likely a position has to be, from 0 to 1, before a window is put there or it is offered.
+    static let autoRectangleProbability = FloatDefault(key: "autoRectangleProbability", defaultValue: 0.7)
+
+    /// How many observations of an application the learning model has to hold before a window of it is
+    /// put anywhere or a position is offered.
+    static let autoRectangleEvidence = FloatDefault(key: "autoRectangleEvidence", defaultValue: 5)
 }
 
 /// Auto-Rectangle's settings as they are read together.
@@ -32,10 +39,13 @@ struct AutoRectangleConfiguration: Equatable {
     var setting: AutoRectangleSetting = .learnOnly
     var modelId: String = DecayedCountModel.modelId
     var logCapacity: Int = ObservationLog.defaultCapacity
+    var thresholds = ActingThresholds()
 
     static var stored: AutoRectangleConfiguration {
         AutoRectangleConfiguration(setting: Defaults.autoRectangle.value,
                                    modelId: Defaults.autoRectangleLearningModel.value ?? DecayedCountModel.modelId,
-                                   logCapacity: Defaults.autoRectangleLogCapacity.value)
+                                   logCapacity: Defaults.autoRectangleLogCapacity.value,
+                                   thresholds: ActingThresholds(probability: Double(Defaults.autoRectangleProbability.value),
+                                                                evidence: Double(Defaults.autoRectangleEvidence.value)))
     }
 }

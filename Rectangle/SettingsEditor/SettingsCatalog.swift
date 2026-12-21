@@ -179,6 +179,8 @@ enum SettingsCatalog {
         .intEnum(Defaults.autoRectangle, .learnOnly),
         .string(Defaults.autoRectangleLearningModel),
         .int(Defaults.autoRectangleLogCapacity, 5000),
+        .float(Defaults.autoRectangleProbability, 0.7),
+        .float(Defaults.autoRectangleEvidence, 5),
         .optionalBool(Defaults.attemptMatchOnNextPrevDisplay),
         .optionalBool(Defaults.centerAcrossDisplays),
         .optionalBool(Defaults.altThirdCycle),

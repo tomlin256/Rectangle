@@ -81,6 +81,7 @@ final class AutoRectangle {
         let observer = PlacementObserver(environment: environment.observer,
                                          isLearning: { [weak self] in self?.isLearning == true },
                                          record: { [weak self] in self?.record($0) })
+        observer.suggestion = { [weak self] in self?.suggestion(for: $0, in: $1) }
         self.observer = observer
         newWindows = NewWindowActionManager(
             ownPid: environment.observer.ownPid,
@@ -179,6 +180,15 @@ final class AutoRectangle {
         guard isLearning, let parameters, parameters.source != .dragToSnap, parameters.source != .newWindow,
               let window = parameters.windowElement ?? environment.frontWindow() else { return }
         observer?.windowChanged(window)
+    }
+
+    /// The position a window that has just opened is put at: the likeliest, when the setting is Always and
+    /// the model is sure enough of it.
+    func suggestion(for context: PlacementContext, in map: PositionMap) -> PositionMap.Entry? {
+        guard isLearning, configuration.setting == .always, let learner,
+              let choice = configuration.thresholds.choice(among: learner.predictions(for: context, among: map.ids))
+        else { return nil }
+        return map.entry(withId: choice.position)
     }
 
     private func record(_ observation: PlacementObservation) {

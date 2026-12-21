@@ -142,6 +142,7 @@ final class PlacementObserverTests: XCTestCase {
     private var siblings: [CGRect] = []
     private var ignored: Set<String> = []
     private var bundleIds: [pid_t: String] = [:]
+    private var placements: [(window: AccessibilityElement, windowId: CGWindowID?, target: SnapTarget)] = []
     private var observer: PlacementObserver!
 
     /// Long enough for a window that keeps still to be observed.
@@ -167,8 +168,19 @@ final class PlacementObserverTests: XCTestCase {
         environment.isPrimaryMouseButtonDown = { [unowned self] in self.mouseDown }
         environment.now = { [unowned self] in Date(timeIntervalSince1970: 5000 + self.scheduler.time) }
         environment.ownPid = 1
+        // Placing moves the window, as the real thing does.
+        environment.place = { [unowned self] window, windowId, target in
+            self.placements.append((window, windowId, target))
+            if case .frame(let rect) = target.placement { (window as? ObservedTestWindow)?.appKitFrame = rect }
+        }
+        placements = []
         observer = PlacementObserver(environment: environment, isLearning: { [unowned self] in self.learning },
                                      record: { [unowned self] in self.recorded.append($0) })
+    }
+
+    /// Suggests the right half for every window that opens.
+    private func suggestRight() {
+        observer.suggestion = { _, map in map.entry(withId: "0/right") }
     }
 
     private func window(_ id: CGWindowID, at frame: CGRect = ObserverFixture.left, pid: pid_t = 100) -> ObservedTestWindow {
@@ -373,6 +385,151 @@ final class PlacementObserverTests: XCTestCase {
         scheduler.advance(by: rest + PlacementObserver.openGrace * 2)
         XCTAssertEqual(recorded.map(\.weights), [["0/left": 1]], "where it opened is not counted as well")
         XCTAssertEqual(scheduler.pending, 0)
+    }
+
+    // MARK: - Placing
+
+    func testAWindowThatOpensIsPutAtTheSuggestedPositionAndNotRecorded() {
+        var asked: [(context: PlacementContext, map: PositionMap)] = []
+        observer.suggestion = { context, map in
+            asked.append((context, map))
+            return map.entry(withId: "0/right")
+        }
+        let opened = window(7, at: ObserverFixture.nowhere)
+        observer.windowOpened(opened)
+        XCTAssertTrue(placements.isEmpty, "not before it is at rest")
+        scheduler.advance(by: rest)
+        XCTAssertEqual(placements.count, 1)
+        XCTAssertTrue(placements.first?.window === opened)
+        XCTAssertEqual(placements.first?.windowId, 7)
+        XCTAssertEqual(placements.first?.target, SnapTarget(screen: screen, placement: .frame(ObserverFixture.right)))
+        XCTAssertEqual(asked.map(\.context.bundleId), ["com.example.editor"])
+        XCTAssertEqual(asked.first?.map.ids, ["0/left", "0/right"])
+
+        scheduler.advance(by: PlacementObserver.openGrace * 2)
+        XCTAssertTrue(recorded.isEmpty, "a placement made here teaches nothing")
+        XCTAssertEqual(scheduler.pending, 0)
+    }
+
+    func testWithNoSuggestionNothingMoves() {
+        observer.suggestion = { _, _ in nil }
+        observer.windowOpened(window(7, at: ObserverFixture.nowhere))
+        scheduler.advance(by: rest + PlacementObserver.openGrace)
+        XCTAssertTrue(placements.isEmpty)
+        XCTAssertEqual(recorded.count, 1, "where it opened is recorded as when nothing places")
+    }
+
+    func testAWindowAlreadyAtTheSuggestedPositionIsLeftAndCounts() {
+        suggestRight()
+        observer.windowOpened(window(7, at: ObserverFixture.right))
+        scheduler.advance(by: rest + PlacementObserver.openGrace)
+        XCTAssertTrue(placements.isEmpty)
+        XCTAssertEqual(recorded.map(\.weights), [["0/right": 1]], "the application opened it there itself")
+    }
+
+    func testOnlyWindowsThatOpenArePlaced() {
+        suggestRight()
+        observer.windowChanged(window(7))
+        scheduler.advance(by: rest)
+        XCTAssertTrue(placements.isEmpty, "a window the user moved stays where it was put")
+        XCTAssertEqual(recorded.count, 1)
+
+        let sheet = window(8)
+        sheet.sheet = true
+        observer.windowOpened(sheet)
+        scheduler.advance(by: rest)
+        XCTAssertTrue(placements.isEmpty, "a window that is not observed is not placed")
+    }
+
+    func testMovingAPlacedWindowAwayAtOnceCountsAgainstThePosition() {
+        suggestRight()
+        let opened = window(7, at: ObserverFixture.nowhere)
+        observer.windowOpened(opened)
+        scheduler.advance(by: rest)
+        XCTAssertEqual(opened.appKitFrame, ObserverFixture.right)
+
+        opened.appKitFrame = ObserverFixture.left
+        observer.windowChanged(opened)
+        scheduler.advance(by: rest)
+        XCTAssertEqual(recorded.map(\.kind), [.movedAway, .placedByHand])
+        XCTAssertEqual(recorded[0].weights, ["0/right": 1])
+        XCTAssertEqual(recorded[0].context.bundleId, "com.example.editor")
+        XCTAssertEqual(recorded[0].positions, ["0/left", "0/right"])
+        XCTAssertEqual(recorded[1].weights, ["0/left": 1])
+        XCTAssertEqual(observer.recent.map(\.position), ["0/left"], "a move away is no placement")
+
+        // Once is enough: the next move of the window is only a move.
+        opened.appKitFrame = ObserverFixture.nowhere
+        observer.windowChanged(opened)
+        scheduler.advance(by: rest)
+        XCTAssertEqual(recorded.map(\.kind), [.movedAway, .placedByHand, .placedByHand])
+    }
+
+    func testMovingAPlacedWindowLaterOrKeepingItCountsAgainstNothing() {
+        suggestRight()
+        let later = window(7, at: ObserverFixture.nowhere)
+        observer.windowOpened(later)
+        scheduler.advance(by: rest + PlacementObserver.movedAwayWindow)
+        later.appKitFrame = ObserverFixture.left
+        observer.windowChanged(later)
+        scheduler.advance(by: rest)
+        XCTAssertEqual(recorded.map(\.kind), [.placedByHand])
+
+        // Acting on a placed window without taking it from the position is no move away.
+        let kept = window(8, at: ObserverFixture.nowhere)
+        observer.windowOpened(kept)
+        scheduler.advance(by: rest)
+        kept.appKitFrame = ObserverFixture.right.insetBy(dx: 4, dy: 0)
+        observer.windowChanged(kept)
+        scheduler.advance(by: rest)
+        XCTAssertEqual(recorded.map(\.kind), [.placedByHand, .placedByHand])
+        XCTAssertEqual(recorded.last?.restingPosition(), "0/right")
+    }
+
+    func testForgettingDropsWhatWasPlaced() {
+        suggestRight()
+        let opened = window(7, at: ObserverFixture.nowhere)
+        observer.windowOpened(opened)
+        scheduler.advance(by: rest)
+        observer.forget(bundleId: "com.example.editor")
+        opened.appKitFrame = ObserverFixture.left
+        observer.windowChanged(opened)
+        scheduler.advance(by: rest)
+        XCTAssertEqual(recorded.map(\.kind), [.placedByHand])
+    }
+
+    func testPlacingByAnActionPostsItForTheWindowWithoutBringingItForward() throws {
+        let opened = window(7)
+        var posted: [ExecutionParameters] = []
+        let token = NotificationCenter.default.addObserver(forName: WindowAction.leftHalf.notificationName, object: nil, queue: nil) {
+            if let parameters = $0.object as? ExecutionParameters { posted.append(parameters) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        PlacementObserver.place(opened, windowId: 7, at: SnapTarget(screen: screen, placement: .action(.leftHalf), previewOrigin: .l))
+        let parameters = try XCTUnwrap(posted.first)
+        XCTAssertEqual(posted.count, 1)
+        XCTAssertEqual(parameters.action, .leftHalf)
+        XCTAssertTrue(parameters.windowElement === opened)
+        XCTAssertEqual(parameters.windowId, 7)
+        XCTAssertEqual(parameters.screen, screen)
+        XCTAssertEqual(parameters.source, .newWindow, "so the placement is not observed as the user's")
+        XCTAssertTrue(parameters.preservesFocus)
+    }
+
+    func testPlacingByAFrameSetsItAndRecordsItForTheNextDrag() {
+        final class Settable: AccessibilityElement {
+            var current = CGRect(x: 10, y: 10, width: 300, height: 200)
+            override var frame: CGRect { current }
+            override func setFrame(_ frame: CGRect, adjustSizeFirst: Bool = true, adjustPosition: Bool = true) { current = frame }
+        }
+        let windowId = CGWindowID.max - 3
+        let savedActions = AppDelegate.windowHistory.lastRectangleActions
+        defer { AppDelegate.windowHistory.lastRectangleActions = savedActions }
+        let element = Settable(AXUIElementCreateSystemWide())
+        PlacementObserver.place(element, windowId: windowId, at: SnapTarget(screen: screen, placement: .frame(ObserverFixture.right)))
+        XCTAssertEqual(element.current, ObserverFixture.right.screenFlipped)
+        XCTAssertEqual(AppDelegate.windowHistory.lastRectangleActions[windowId]?.action, .specified)
+        XCTAssertEqual(AppDelegate.windowHistory.lastRectangleActions[windowId]?.rect, ObserverFixture.right.screenFlipped)
     }
 
     func testAWindowThatOpensWhileItsAppIsForgottenIsDropped() {

@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#6](https://github.com/tomlin256/Rectangle/issues/6).
 
-Status: approved 2026-12-21; in progress, steps 1 to 3 done.
+Status: approved 2026-12-21; in progress, steps 1 to 4 done.
 
 ## Goal
 
@@ -128,7 +128,20 @@ one (Bayesian over the sequence of placements, say) is a second implementation, 
      model id. It is reported once and the files are left as they are.
    - Settings: `autoRectangle` (0 Off, 1 Learn only, 2 Ask, 3 Always), `autoRectangleLearningModel`,
      `autoRectangleLogCapacity`; all three in the settings editor and the configuration export.
-4. Placement at open (Always). Tests: injected creation observer and clock; below threshold nothing moves.
+4. Done 2026-12-21. Placement at open (Always). Tests: injected creation observer and clock; below threshold
+   nothing moves. As built:
+   - A window that has just opened is looked at once it is at rest, 0.15 s after it appears plus 0.6 s of
+     keeping its frame. With Always, and a position that meets both thresholds, it is put there: by the
+     position's window action, posted with the source `newWindow` and without bringing the window forward,
+     or by its frame in Zone mode. A window already at the position is left.
+   - A placement is not recorded, so it cannot teach the model to make it again. If the user moves the window
+     elsewhere within 10 s, that is recorded as a move away and then as a placement by hand; one move away
+     takes nine windows' worth of habit under 0.7 (a test).
+   - The thresholds are `autoRectangleProbability` (0.7) and `autoRectangleEvidence` (5), in the settings
+     editor and the export.
+   - Not measured here: how windows that an application restores at launch behave, and whether the 0.75 s
+     before a placement is too long or too short for some applications. Both need the installed app, so
+     they are measured in step 7.
 5. The drag decorator. Tests: inner target wins; prediction offered only when heading to it; `target(at:)`
    cost measured with `measure` and written beside the step.
 6. Ask, the settings section, Forget, export and import. Tests: accept, decline and timeout; the view model.

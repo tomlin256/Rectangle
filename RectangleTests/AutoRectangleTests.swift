@@ -53,6 +53,7 @@ final class AutoRectangleTests: XCTestCase {
     private var types: [LearningModelType] = []
     private var reports: [String] = []
     private var frontWindow: AccessibilityElement?
+    private var placements: [(windowId: CGWindowID?, target: SnapTarget)] = []
     private var savedDecorator: ((SnapMode) -> SnapMode)?
     private var savedSnappingEnabled: Bool?
     private var made: [AutoRectangle] = []
@@ -72,6 +73,7 @@ final class AutoRectangleTests: XCTestCase {
         types = [LearningModels.decayedCounts, LastSeenModel.type]
         reports = []
         frontWindow = nil
+        placements = []
         savedDecorator = SnapModes.decorator
         SnapModes.decorator = nil
         savedSnappingEnabled = Defaults.windowSnapping.enabled
@@ -99,6 +101,10 @@ final class AutoRectangleTests: XCTestCase {
         observer.isPrimaryMouseButtonDown = { false }
         observer.now = { [unowned self] in Date(timeIntervalSince1970: 9000 + self.scheduler.time) }
         observer.ownPid = 1
+        observer.place = { [unowned self] window, windowId, target in
+            self.placements.append((windowId, target))
+            if case .frame(let rect) = target.placement { (window as? ObservedTestWindow)?.appKitFrame = rect }
+        }
         var environment = AutoRectangle.Environment()
         environment.directory = { [unowned self] in
             self.directoryReads += 1
@@ -144,10 +150,13 @@ final class AutoRectangleTests: XCTestCase {
     // MARK: - Settings
 
     func testTheSettingsAreListedExportedAndLearnOnlyByDefault() {
-        XCTAssertEqual(AutoRectangleConfiguration(), AutoRectangleConfiguration(setting: .learnOnly, modelId: "decayed-counts", logCapacity: 5000))
+        XCTAssertEqual(AutoRectangleConfiguration(),
+                       AutoRectangleConfiguration(setting: .learnOnly, modelId: "decayed-counts", logCapacity: 5000,
+                                                  thresholds: ActingThresholds(probability: 0.7, evidence: 5)))
         XCTAssertEqual(AutoRectangleSetting.allCases.map(\.rawValue), [0, 1, 2, 3])
         XCTAssertEqual(AutoRectangleSetting.allCases.map(\.learns), [false, true, true, true])
-        for key in ["autoRectangle", "autoRectangleLearningModel", "autoRectangleLogCapacity"] {
+        for key in ["autoRectangle", "autoRectangleLearningModel", "autoRectangleLogCapacity", "autoRectangleProbability",
+                    "autoRectangleEvidence"] {
             XCTAssertTrue(Defaults.extraArray.contains { $0.key == key }, "\(key) exports and imports")
             XCTAssertTrue(SettingsCatalog.entries.contains { $0.key == key }, "\(key) is in the settings editor")
         }
@@ -255,6 +264,97 @@ final class AutoRectangleTests: XCTestCase {
         auto.reload()
         auto.stop()
         XCTAssertNotNil(SnapModes.decorator)
+    }
+
+    // MARK: - Placing
+
+    /// Opens a window of the editor nowhere and waits until it has been looked at.
+    @discardableResult
+    private func open(_ id: CGWindowID) -> ObservedTestWindow {
+        let opened = window(id, at: ObserverFixture.nowhere)
+        spy.windowCreated(opened, in: 100)
+        scheduler.advance(by: NewWindowActionManager.defaultDelay + rest)
+        return opened
+    }
+
+    func testAlwaysPutsANewWindowAtThePositionTheModelIsSureOf() throws {
+        configuration.setting = .always
+        let auto = make()
+        auto.start()
+        for id in 1...5 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        XCTAssertEqual(evidence(auto), 4.8, accuracy: 0.2)
+
+        open(20)
+        XCTAssertTrue(placements.isEmpty, "under the evidence threshold nothing moves")
+        scheduler.advance(by: PlacementObserver.openGrace)
+        XCTAssertEqual(auto.learner?.log.observations.count, 6, "and where it opened is recorded")
+
+        for id in 6...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        let opened = open(21)
+        XCTAssertEqual(placements.map(\.windowId), [21])
+        XCTAssertEqual(placements.first?.target, SnapTarget(screen: screen, placement: .frame(ObserverFixture.right)))
+        XCTAssertEqual(opened.appKitFrame, ObserverFixture.right)
+        scheduler.advance(by: PlacementObserver.openGrace)
+        XCTAssertEqual(auto.learner?.log.observations.count, 10, "a placement is not recorded")
+
+        spy.windowCreated(window(22, at: ObserverFixture.nowhere, pid: 200), in: 200)
+        scheduler.advance(by: NewWindowActionManager.defaultDelay + rest)
+        XCTAssertEqual(placements.map(\.windowId), [21], "another application has its own habits")
+    }
+
+    func testBelowTheProbabilityThresholdNothingMoves() {
+        configuration.setting = .always
+        let auto = make()
+        auto.start()
+        for id in 1...12 { drag(window(CGWindowID(id), at: id % 2 == 0 ? ObserverFixture.right : ObserverFixture.left)) }
+        scheduler.advance(by: rest)
+        XCTAssertGreaterThan(evidence(auto), 5)
+        open(20)
+        XCTAssertTrue(placements.isEmpty)
+
+        configuration.thresholds.probability = 0.4
+        center.post(name: .configImported, object: nil)
+        open(21)
+        XCTAssertEqual(placements.map(\.windowId), [21], "the thresholds are the settings'")
+    }
+
+    func testLearnOnlyAndAskPlaceNothing() {
+        let auto = make()
+        auto.start()
+        for id in 1...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        open(20)
+        configuration.setting = .ask
+        center.post(name: .configImported, object: nil)
+        open(21)
+        XCTAssertTrue(placements.isEmpty)
+        let context = PlacementContext(bundleId: "com.example.editor", arrangement: "arr", time: Date())
+        XCTAssertNil(auto.suggestion(for: context, in: ObserverFixture.map(screen: screen)))
+
+        configuration.setting = .always
+        center.post(name: .configImported, object: nil)
+        XCTAssertEqual(auto.suggestion(for: context, in: ObserverFixture.map(screen: screen))?.id, "0/right")
+    }
+
+    func testAWrongPlacementStopsBeingMade() {
+        configuration.setting = .always
+        let auto = make()
+        auto.start()
+        for id in 1...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+
+        // The window is placed, and the user takes it straight back to the left.
+        let unwanted = open(20)
+        XCTAssertEqual(placements.count, 1)
+        unwanted.appKitFrame = ObserverFixture.left
+        drag(unwanted)
+        scheduler.advance(by: rest)
+        XCTAssertEqual(auto.learner?.log.observations.suffix(2).map(\.kind), [.movedAway, .placedByHand])
+
+        open(21)
+        XCTAssertEqual(placements.count, 1, "one move away takes the position under the threshold")
     }
 
     // MARK: - Files

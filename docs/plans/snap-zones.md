@@ -120,8 +120,9 @@ Rejected: editing upstream's snap areas in place. Their landing rects overlap an
 ### The part that can go upstream
 
 - The interface is Step 1 alone: `SnapMode.swift` (with the `SnapModes` registry), `RectangleSnapMode.swift`,
-  `SnapModePicker.swift`, the `snapMode` setting in `Defaults.swift`, and the edit to `SnappingManager.swift`. It names nothing of this fork,
-  follows upstream's style, changes no behaviour, and with one mode registered shows no new control.
+  `SnapModePicker.swift`, the `snapMode` setting in `Defaults.swift`, and the edit to `SnappingManager.swift`. It
+  names nothing of this fork, follows upstream's style, changes no behaviour, and with one mode registered shows no
+  new control.
 - It is written on a branch, `snap-modes`, cut from `origin/main` and pushed to this fork, and tested there with
   upstream's own test command. `snap-modes` is then merged into `own-build`. Both branches hold the same commits,
   so if upstream takes them, the next merge of `origin/main` finds the same text on both sides.
@@ -265,6 +266,10 @@ unless a step names another file.
   the screen edge, half at a shared edge), `testZoneAtPoint` (inside, on a shared edge, outside),
   `testCodableRoundTrip`.
 - Done: the tests pass.
+- Outcome: done, in `Rectangle/SnapModes/Zones/ZoneLayout.swift`, with the six tests in `ZoneLayoutTests`. A
+  layout measures y from the top of the usable frame. `zone(at:)` is `zoneIndex(at:in:)`: a point outside the
+  usable frame, as under the menu bar, counts as the nearest point inside it. `frames` also takes `skipTopGap`,
+  for upstream's `skipGapTopEdge` setting.
 
 ### Step 3: zone edit operations
 

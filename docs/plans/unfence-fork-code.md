@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#4](https://github.com/tomlin256/Rectangle/issues/4).
 
-Status: approved 2026-12-21, in progress.
+Status: done 2026-12-21.
 
 ## Goal
 
@@ -99,3 +99,14 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
 - The 8 fence lines removed from 4 upstream files (`AppDelegate.swift`, `SnappingManager.swift`,
   `SnapAreaSettingsView.swift`, `AppSettingsView.swift`) shrink the fork's diff against upstream, so the next merge
   is no harder.
+
+## Outcome
+
+- Step 1 done as planned, with the renames Rob asked for after the plan was written (the table under Design).
+- `git grep OWN_BUILD -- Rectangle RectangleTests` lists the updater fence in `AppDelegate.swift`, the two
+  `#if !OWN_BUILD` in `AppSettingsView.swift`, and `OwnBuildTests.swift`; `git grep -i ownbuild` lists only
+  `OwnBuildTests.swift`.
+- Gate: 881 XCTest cases, 3 skipped, 0 failures, as before; 26 tool tests pass; `own_build.py build` succeeds.
+- `xcodebuild build-for-testing` without `OWN_BUILD` succeeds.
+- Not done: `own_build.py install`. The installed app's behaviour does not change; it picks the change up at the next
+  install.

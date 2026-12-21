@@ -76,6 +76,8 @@ final class SnapModeTests: XCTestCase {
         Defaults.hapticFeedbackOnSnap.enabled = false
         Defaults.snapModifiers.value = 0
         Defaults.snapMode.value = nil
+        // Each test starts from the one mode every build has, whatever else this build registers.
+        SnapModes.registered = [SnapModes.rectangle]
     }
 
     override func tearDown() {

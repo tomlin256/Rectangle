@@ -1046,10 +1046,64 @@ final class ZoneSnapModeTests: XCTestCase {
         XCTAssertEqual(mode.peekContents(cursor: .zero, snapping: peekSnapping).count, 2, "the drag is over")
     }
 
-    func testDropPlacesWindowInZoneFrame() throws {
-        // The real screen, so that the mouse events and the zones agree on where things are.
-        let mode = ZoneSnapMode(store: store, gap: { [unowned self] in self.gap }, peek: { [unowned self] in self.peek })
+    /// The active mode, on the real screen so that the mouse events and the zones agree on where things are.
+    private func liveMode() -> ZoneSnapMode {
+        let mode = ZoneSnapMode(store: store, gap: { [unowned self] in self.gap }, peek: { [unowned self] in self.peek },
+                                modifiers: { [unowned self] in self.heldModifiers },
+                                skipModifiers: { [unowned self] in self.skipModifiers })
         activeMode = mode
+        return mode
+    }
+
+    func testSkipKeyUnderAStillMouseDropsTheWindowFree() throws {
+        let mode = liveMode()
+        SnapModes.registered = [SnapModes.rectangle, mode]
+        Defaults.snapMode.value = mode.id
+        let zones = mode.zoneFrames(of: ZoneSnapMode.Display(screen))
+        let manager = Manager()
+        manager.beginNativeDrag()
+        let element = WindowElement(AXUIElementCreateSystemWide())
+        manager.windowElement = element
+        manager.windowId = .max
+        manager.initialWindowRect = element.currentFrame.offsetBy(dx: -30, dy: -20)
+
+        let inFirst = CGPoint(x: zones[0].midX, y: zones[0].midY).screenFlipped
+        manager.handle(event: try mouse(.leftMouseDragged, at: inFirst))
+        XCTAssertEqual(frame(manager.currentSnapTarget), zones[0])
+        XCTAssertEqual(manager.box?.realIsVisible, true)
+
+        // Shift goes down and the mouse does not move: the footprint and the zones go.
+        heldModifiers = .shift
+        let down = try flagsEvent(.maskShift)
+        down.cgEvent?.location = inFirst
+        let shiftDown = try XCTUnwrap(down.cgEvent.flatMap { NSEvent(cgEvent: $0) })
+        manager.handle(event: shiftDown)
+        peek.handle(event: shiftDown)
+        XCTAssertNil(manager.currentSnapTarget)
+        XCTAssertEqual(manager.box?.realIsVisible, false)
+        XCTAssertEqual(presenter.shows.last?.count, 0)
+
+        // Shift comes up: both are back.
+        heldModifiers = []
+        let up = try flagsEvent([])
+        up.cgEvent?.location = inFirst
+        let shiftUp = try XCTUnwrap(up.cgEvent.flatMap { NSEvent(cgEvent: $0) })
+        manager.handle(event: shiftUp)
+        peek.handle(event: shiftUp)
+        XCTAssertEqual(frame(manager.currentSnapTarget), zones[0])
+        XCTAssertEqual(manager.box?.realIsVisible, true)
+        XCTAssertEqual(presenter.shows.last?.count, NSScreen.screens.count, "every display's zones")
+
+        // Released with Shift held, the window stays where it was dropped.
+        heldModifiers = .shift
+        manager.handle(event: shiftDown)
+        manager.handle(event: try mouse(.leftMouseUp, at: inFirst))
+        XCTAssertTrue(element.writes.isEmpty)
+        XCTAssertFalse(presenter.isShown)
+    }
+
+    func testDropPlacesWindowInZoneFrame() throws {
+        let mode = liveMode()
         SnapModes.registered = [SnapModes.rectangle, mode]
         Defaults.snapMode.value = mode.id
         let live = ZoneSnapMode.Display(screen)

@@ -44,12 +44,16 @@ Each step ends with the gate in `CLAUDE.md` passing, then a checkpoint commit an
    goes down and return when it comes up, mouse still or not.
    Tests (`SnapPeekTests`): `testFlagsChangeDuringDragRefreshes`, `testZonePeekEmptyWhileSkipHeld`.
 3. **The footprint follows the key with the mouse still.** On `snap-modes`: `.flagsChanged` joins
-   `SnappingManager`'s mask, and during a window move it re-runs the target refresh that `.leftMouseDragged`
-   runs, moved into one private function. This also makes `snapModifiers` act at once in every mode. Merged into
-   `own-build` with `--no-ff`. Cost: one upstream file edited, about 15 lines moved and 5 added, a possible
-   conflict at a later upstream merge.
-   Tests (`SnapModeTests`): `testModifierPressedWithMouseStillWithdrawsPreview`,
-   `testModifierReleasedWithMouseStillShowsPreview`, both with a stub mode and synthetic events.
+   `SnappingManager`'s mask, and during a window move it is handled as a drag to where the cursor already is: a
+   `leftMouseDragged` event made at the event's location with its flags goes through `handle(event:)`. This also
+   makes `snapModifiers` act at once in every mode. Merged into `own-build` with `--no-ff`. Cost: one upstream
+   file edited, 9 lines added and none moved, so an upstream change to the drag handling cannot conflict with it.
+   Deviation: the draft moved the target refresh into a function of its own; that block is about 40 lines of
+   code upstream still changes, and moving it would conflict at every such change.
+   Tests (`SnapModeTests`, on `snap-modes`): `testModifierReleasedWithMouseStillWithdrawsPreview`,
+   `testModifierPressedWithMouseStillShowsPreview`, with a stub mode and synthetic events. On `own-build`
+   (`SnapZoneTests`): `testSkipKeyUnderAStillMouseDropsTheWindowFree`, the Zones mode through the manager and
+   the peek together.
 4. **The control.** `ZoneSettingsSection` gets a picker "Drop without snapping while held": None, ⇧, ⌃, ⌥, ⌘,
    and the stored set when it is none of them, built on `SnapModeSettingsModel.ModifierOption`. The footer
    names the key. Tests (`SnapZoneTests`): `testSkipPickerOptionsAndCustom`, `testSkipPickerWritesDefault`.

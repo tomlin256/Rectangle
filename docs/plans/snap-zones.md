@@ -62,20 +62,23 @@ applies the answer.
     protocol SnapMode: AnyObject {
         var id: String { get }             // stored in the snapMode setting
         var displayName: String { get }
-        func dragBegan(_ drag: SnapDrag)   // optional: the default does nothing
         func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget?
+        func previewRect(for target: SnapTarget, window: Window, drag: SnapDrag) -> CGRect?
+        func dragBegan(_ drag: SnapDrag)   // optional: the default does nothing
         func dragEnded()                   // optional: the default does nothing
     }
 
     struct SnapTarget: Equatable {
         let screen: NSScreen
-        let id: AnyHashable                // equal ids are the same target: no new preview, no new haptic tap
-        let previewRect: CGRect
         let placement: Placement           // .action(WindowAction) or .frame(CGRect)
+        let previewOrigin: Directional?    // the side the footprint grows from
     }
 
-- `SnapDrag` carries what a mode may need of the dragged window: its id, its accessibility element and its current
-  frame.
+- Two targets that are equal are one target: no new preview and no new haptic tap. `target` runs on every mouse
+  event of a drag, so it is cheap; `previewRect` runs once each time the target changes, since upstream's
+  `getBoxRect` reads the window list.
+- `SnapDrag` carries what a mode may need of the drag: the window's id, its accessibility element, and the manager
+  running the drag, which Rectangle mode calls back into.
 - `.action` is applied by `WindowAction.postSnap`, as now. `.frame` is applied by one new function in
   `SnappingManager`: `AccessibilityElement.setFrame`, with the restore rect recorded in `AppDelegate.windowHistory`
   so that dragging the window away restores its size as after an upstream snap.
@@ -116,8 +119,8 @@ Rejected: editing upstream's snap areas in place. Their landing rects overlap an
 
 ### The part that can go upstream
 
-- The interface is Step 1 alone: `SnapMode.swift`, `RectangleSnapMode.swift`, `SnapModes.swift`, the `snapMode`
-  setting in `Defaults.swift`, the picker, and the edit to `SnappingManager.swift`. It names nothing of this fork,
+- The interface is Step 1 alone: `SnapMode.swift` (with the `SnapModes` registry), `RectangleSnapMode.swift`,
+  `SnapModePicker.swift`, the `snapMode` setting in `Defaults.swift`, and the edit to `SnappingManager.swift`. It names nothing of this fork,
   follows upstream's style, changes no behaviour, and with one mode registered shows no new control.
 - It is written on a branch, `snap-modes`, cut from `origin/main` and pushed to this fork, and tested there with
   upstream's own test command. `snap-modes` is then merged into `own-build`. Both branches hold the same commits,
@@ -232,6 +235,26 @@ unless a step names another file.
 - Then `snap-modes` is merged into `own-build`, the setting gets its line in `SettingsCatalog`, and the gate
   passes there. Done: on the installed build, every snap area behaves as before and the Snap Areas pane shows no
   picker.
+- Outcome: the code is done, on `snap-modes` (one commit over `origin/main`) and merged into `own-build`.
+  - `SnapTarget` has no `id`: its fields are its identity. `previewRect` is a method of its own, for the cost
+    given above. The registry lives in `SnapMode.swift` and the picker and its model in `SnapModePicker.swift`,
+    so `SnapAreaSettingsView.swift` gains one line.
+  - Lines changed in upstream files: `SnappingManager.swift` 80 added and 39 removed, `Defaults.swift` 2 added,
+    `SnapAreaSettingsView.swift` 2 added. `currentSnapArea` stays as a view of the target, and
+    `snapAreaContainingCursor(priorSnapArea:at:)` and `getBoxRect` are untouched, so upstream's tests run unedited.
+    Two lookups that nothing calls any more are removed.
+  - A mode also hears `dragEnded` on Escape, on a press that follows a lost release, and when listening stops.
+  - `RectangleTests/SnapModeTests.swift` has 19 tests; besides those planned: `testRegisteredModeBecomesActiveById`,
+    `testPickerListsSelectsAndSyncs`, `testSnapTargetRoundTripsASnapArea`, `testRectangleModePassesThePriorSnapArea`,
+    `testReleaseOutsideATargetPlacesNothing`, `testTargetWithoutAPreviewStillSnaps`,
+    `testModeChangeDuringADragWaitsForTheNextDrag`, `testAPressEndsADragWhoseReleaseWasLost` and
+    `testCurrentSnapAreaReadsAndWritesTheTarget`. `testManagerAsksActiveMode` is
+    `testManagerPreviewsAndCommitsTheActiveModesTarget`.
+  - On `snap-modes`, upstream's `xcodebuild test` passes: 854 tests, 3 skipped as before. On `own-build` the gate
+    passes: 899 tests.
+  - The `.frame` placement is tested against a stand-in window. No mode uses it on a real window until Step 5,
+    which is where a real drag confirms it.
+  - Left for Rob: by hand on the installed build, the snap areas behave as before and the pane shows no picker.
 
 ### Step 2: zone layout model
 
@@ -326,7 +349,7 @@ unless a step names another file.
 - `snapAreaContainingCursor` with no drag in progress gives the same areas as during one, apart from the Todo
   window case, which needs a dragged window.
 - A display's UUID is stable across reconnects and restarts.
-- `AccessibilityElement.setFrame` during the release of a native drag lands the window. Step 1 confirms it first;
+- `AccessibilityElement.setFrame` during the release of a native drag lands the window. Step 5 confirms it first;
   if it needs upstream's animated path, the `.frame` placement goes through `WindowManager` and the plan is
   updated.
 

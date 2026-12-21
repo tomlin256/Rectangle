@@ -171,6 +171,7 @@ enum SettingsCatalog {
         .intEnum(Defaults.todoSidebarWidthUnit, .pixels),
         .intEnum(Defaults.todoSidebarSide, .right),
         .int(Defaults.snapModifiers),
+        .string(Defaults.snapMode),
         .optionalBool(Defaults.attemptMatchOnNextPrevDisplay),
         .optionalBool(Defaults.centerAcrossDisplays),
         .optionalBool(Defaults.altThirdCycle),

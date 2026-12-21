@@ -90,6 +90,7 @@ class Defaults {
     static let todoSidebarWidthUnit = IntEnumDefault<TodoSidebarWidthUnit>(key: "todoSidebarWidthUnit", defaultValue: .pixels)
     static let todoSidebarSide = IntEnumDefault<TodoSidebarSide>(key: "todoSidebarSide", defaultValue: .right)
     static let snapModifiers = IntDefault(key: "snapModifiers")
+    static let snapMode = StringDefault(key: "snapMode")
     static let attemptMatchOnNextPrevDisplay = OptionalBoolDefault(key: "attemptMatchOnNextPrevDisplay")
     static let centerAcrossDisplays = OptionalBoolDefault(key: "centerAcrossDisplays")
     static let altThirdCycle = OptionalBoolDefault(key: "altThirdCycle")
@@ -218,6 +219,7 @@ class Defaults {
         todoSidebarWidthUnit,
         todoSidebarSide,
         snapModifiers,
+        snapMode,
         attemptMatchOnNextPrevDisplay,
         centerAcrossDisplays,
         altThirdCycle,

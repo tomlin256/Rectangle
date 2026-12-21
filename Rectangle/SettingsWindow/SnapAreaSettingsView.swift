@@ -225,6 +225,8 @@ struct SnapAreaSettingsView: View {
     
     var body: some View {
         Form {
+            SnapModeSection()
+
             // General Toggles
             Section {
                 Toggle("Snap windows by dragging", isOn: $viewModel.windowSnapping)

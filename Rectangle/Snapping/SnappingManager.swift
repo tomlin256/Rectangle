@@ -164,7 +164,14 @@ class SnappingManager {
         var lastAttemptOrigin: CGPoint
     }
     private var nativeSizeRestore: NativeSizeRestore?
-    var currentSnapArea: SnapArea?
+    /// Where the dragged window goes if it is released now.
+    var currentSnapTarget: SnapTarget?
+    var currentSnapArea: SnapArea? {
+        get { currentSnapTarget?.snapArea }
+        set { currentSnapTarget = newValue.map(SnapTarget.init) }
+    }
+    /// The mode that was told this drag began, and is told when it ends.
+    private var draggingSnapMode: SnapMode?
     var dragPrevY: Double?
     var dragRestrictionExpirationTimestamp: UInt64 = 0
     var dragRestrictionExpired: Bool { DispatchTime.now().uptimeMilliseconds > dragRestrictionExpirationTimestamp }
@@ -315,6 +322,7 @@ class SnappingManager {
         pendingReleasedRestore = nil
         // A restarted monitor judges the first gesture it sees on its own.
         ignoringGesture = false
+        endSnapModeDrag()
         eventMonitor?.stop()
         eventMonitor = nil
     }
@@ -364,8 +372,9 @@ class SnappingManager {
             if box?.waitingForPlacement == true { box?.orderOut(nil) }
             guard event.keyCode == 53, nativeGesture.held else { return }
             nativeGesture.cancel()
-            currentSnapArea = nil
+            currentSnapTarget = nil
             withdrawSnapPreview()
+            endSnapModeDrag()
         case .leftMouseDown:
             // Left alone, as every gesture was while listening stopped for a
             // fullscreen window: no window lookup, no drag tracking.
@@ -402,18 +411,17 @@ class SnappingManager {
             }
             nativeGesture.end()
             traceNativeInput(event, phase: "up")
-            if windowMoving, currentSnapArea != nil { WindowAnimator.shared.finish() }
-            if currentSnapArea != nil {
+            if windowMoving, currentSnapTarget != nil { WindowAnimator.shared.finish() }
+            if currentSnapTarget != nil {
                 // A coalesced final drag can leave the preview on the previous screen.
                 // Commit the release event's position, including withdrawal from an edge.
-                currentSnapArea = snapAreaForNativeRelease(event)
-                if currentSnapArea == nil { withdrawSnapPreview() }
+                currentSnapTarget = snapTargetForNativeRelease(event)
+                if currentSnapTarget == nil { withdrawSnapPreview() }
             }
-            if let currentSnapArea = self.currentSnapArea {
+            if let currentSnapTarget = self.currentSnapTarget {
                 nativeSizeRestore = nil
-                let completion = snapPreviewCompletion()
-                currentSnapArea.action.postSnap(windowElement: windowElement, windowId: windowId, screen: currentSnapArea.screen, completion: dragSnapCompletion(wrapping: completion), cancellation: completion)
-                self.currentSnapArea = nil
+                snap(to: currentSnapTarget)
+                self.currentSnapTarget = nil
             } else {
                 // it's possible that the window has moved, but the mouse dragged events are not getting the updated window position
                 // this typically only happens if the user is dragging and dropping windows really quickly
@@ -425,15 +433,15 @@ class SnappingManager {
                         unsnapRestore(windowId: windowId, currentRect: geometry.currentFrame, cursorLoc: event.cgEvent?.location)
                     }
                     
-                    if let snapArea = snapAreaContainingCursor(priorSnapArea: currentSnapArea, event: event)  {
+                    if let snapTarget = snapTargetContainingCursor(event: event)  {
                         if canSnap(event) {
-                            let completion = snapPreviewCompletion()
-                            snapArea.action.postSnap(windowElement: windowElement, windowId: windowId, screen: snapArea.screen, completion: dragSnapCompletion(wrapping: completion), cancellation: completion)
+                            snap(to: snapTarget)
                         } else { withdrawSnapPreview() }
-                        self.currentSnapArea = nil
+                        self.currentSnapTarget = nil
                     }
                 }
             }
+            endSnapModeDrag()
             finishNativeSizeRestore()
             windowElement = nil
             windowId = nil
@@ -470,6 +478,7 @@ class SnappingManager {
                 currentRect = geometry.currentFrame
                 if geometry.isMoving {
                     windowMoving = true
+                    beginSnapModeDrag()
                     if let windowId {
                         unsnapRestore(windowId: windowId, currentRect: geometry.currentFrame, cursorLoc: event.cgEvent?.location)
                     }
@@ -481,15 +490,15 @@ class SnappingManager {
             if windowMoving {
                 retryNativeSizeRestore(cursor: event.cgEvent?.location)
                 if !canSnap(event) {
-                    if currentSnapArea != nil {
+                    if currentSnapTarget != nil {
                         withdrawSnapPreview()
-                        currentSnapArea = nil
+                        currentSnapTarget = nil
                     }
                     return
                 }
                 
-                if let snapArea = snapAreaContainingCursor(priorSnapArea: currentSnapArea, event: event) {
-                    if snapArea == currentSnapArea {
+                if let snapTarget = snapTargetContainingCursor(event: event) {
+                    if snapTarget == currentSnapTarget {
                         return
                     }
 
@@ -501,18 +510,18 @@ class SnappingManager {
                     
                     let currentWindow = Window(id: windowId, rect: currentRect)
                     
-                    if let newBoxRect = getBoxRect(hotSpot: snapArea, currentWindow: currentWindow) {
-                        if LayoutHelperManager.enabled {
-                            LayoutHelperManager.shared.prefetch(on: snapArea.screen, action: snapArea.action, excluding: windowId)
+                    if let newBoxRect = snapMode.previewRect(for: snapTarget, window: currentWindow, drag: snapDrag) {
+                        if LayoutHelperManager.enabled, let action = snapTarget.action {
+                            LayoutHelperManager.shared.prefetch(on: snapTarget.screen, action: action, excluding: windowId)
                         }
-                        showSnapPreview(in: newBoxRect, snapArea: snapArea)
+                        showSnapPreview(in: newBoxRect, snapTarget: snapTarget)
                     }
                     
-                    currentSnapArea = snapArea
+                    currentSnapTarget = snapTarget
                 } else {
-                    if currentSnapArea != nil {
+                    if currentSnapTarget != nil {
                         withdrawSnapPreview()
-                        currentSnapArea = nil
+                        currentSnapTarget = nil
                     }
                 }
             }
@@ -653,7 +662,8 @@ class SnappingManager {
     private func resetNativeDragState() {
         nativeSizeRestore = nil
         if box?.realIsVisible == true { box?.orderOut(nil) }
-        currentSnapArea = nil
+        endSnapModeDrag()
+        currentSnapTarget = nil
         windowElement = nil
         windowId = nil
         windowMoving = false
@@ -712,14 +722,14 @@ class SnappingManager {
         return nil
     }
 
-    private func showSnapPreview(in rect: CGRect, snapArea: SnapArea) {
+    private func showSnapPreview(in rect: CGRect, snapTarget: SnapTarget) {
         // A transient window can retain its old display's Space. Construct it
         // with a real frame on the destination display before first ordering.
-        if box == nil || box?.frame.isEmpty == true || box?.screen != snapArea.screen {
+        if box == nil || box?.frame.isEmpty == true || box?.screen != snapTarget.screen {
             box?.close()
             box = FootprintWindow(initialFrame: rect)
         }
-        box?.showPreview(in: rect, from: getFootprintAnimationOrigin(snapArea, rect),
+        box?.showPreview(in: rect, from: getFootprintAnimationOrigin(snapTarget.previewOrigin, rect),
                          duration: getFootprintAnimationDuration(),
                          below: footprintFollowsAnimatedPlacement ? windowId : nil)
     }
@@ -730,7 +740,11 @@ class SnappingManager {
     }
     
     func getFootprintAnimationOrigin(_ snapArea: SnapArea, _ boxRect: CGRect) -> CGPoint? {
-        switch snapArea.directional {
+        getFootprintAnimationOrigin(snapArea.directional, boxRect)
+    }
+
+    func getFootprintAnimationOrigin(_ directional: Directional?, _ boxRect: CGRect) -> CGPoint? {
+        switch directional {
         case .tl:
             return CGPoint(x: boxRect.minX, y: boxRect.maxY)
         case .t:
@@ -775,20 +789,47 @@ class SnappingManager {
         return nil
     }
     
-    func snapAreaForNativeRelease(_ event: NSEvent) -> SnapArea? {
+    /// The mode this drag snaps by: the one told that the drag began, or the active one before then.
+    private var snapMode: SnapMode { draggingSnapMode ?? SnapModes.active }
+
+    private var snapDrag: SnapDrag { SnapDrag(manager: self, windowId: windowId, windowElement: windowElement) }
+
+    private func beginSnapModeDrag() {
+        guard draggingSnapMode == nil else { return }
+        let mode = SnapModes.active
+        draggingSnapMode = mode
+        mode.dragBegan(snapDrag)
+    }
+
+    private func endSnapModeDrag() {
+        draggingSnapMode?.dragEnded()
+        draggingSnapMode = nil
+    }
+
+    func snapTargetForNativeRelease(_ event: NSEvent) -> SnapTarget? {
         guard !nativeGesture.cancelled, canSnap(event) else { return nil }
-        return snapAreaContainingCursor(priorSnapArea: currentSnapArea, event: event)
+        return snapTargetContainingCursor(event: event)
     }
 
-    func snapAreaContainingCursor(priorSnapArea: SnapArea?, event: NSEvent) -> SnapArea? {
-        guard let location = event.cgEvent?.location else {
-            return snapAreaContainingCursor(priorSnapArea: priorSnapArea)
+    func snapTargetContainingCursor(event: NSEvent) -> SnapTarget? {
+        let location = event.cgEvent?.location.screenFlipped ?? NSEvent.mouseLocation
+        return snapMode.target(at: location, drag: snapDrag, prior: currentSnapTarget)
+    }
+
+    /// Places the dragged window at `snapTarget` and lets the footprint go once it is there.
+    private func snap(to snapTarget: SnapTarget) {
+        let completion = snapPreviewCompletion()
+        switch snapTarget.placement {
+        case .action(let action):
+            action.postSnap(windowElement: windowElement, windowId: windowId, screen: snapTarget.screen, completion: dragSnapCompletion(wrapping: completion), cancellation: completion)
+        case .frame(let rect):
+            if let windowElement {
+                windowElement.setFrame(rect.screenFlipped)
+                // Recorded as an action so that the next drag of this window restores its size.
+                AppDelegate.windowHistory.recordAction(windowId: windowId, resultingRect: windowElement.frame, action: .specified, subAction: nil)
+            }
+            completion?()
         }
-        return snapAreaContainingCursor(priorSnapArea: priorSnapArea, at: location.screenFlipped)
-    }
-
-    func snapAreaContainingCursor(priorSnapArea: SnapArea?) -> SnapArea? {
-        snapAreaContainingCursor(priorSnapArea: priorSnapArea, at: NSEvent.mouseLocation)
     }
 
     func snapAreaContainingCursor(priorSnapArea: SnapArea?, at loc: CGPoint) -> SnapArea? {

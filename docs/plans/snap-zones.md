@@ -1,4 +1,4 @@
-# Snap zones: a second snap mode, shown on a held modifier, edited with the mouse
+# Snap modes: a plug-in interface, with zones as the second mode
 
 Closes [tomlin256/Rectangle#5](https://github.com/tomlin256/Rectangle/issues/5).
 
@@ -8,14 +8,17 @@ Status: planned 2026-12-21, awaiting approval.
 
 When the plan is done:
 
-- A snap mode setting chooses between Rectangle mode, which is upstream's snap areas and the default, and Zone
-  mode, in which a dragged window released over a zone fills that zone.
+- Drag snapping goes through a `SnapMode` interface. Upstream's snap areas are one mode behind it, Rectangle mode,
+  and the default. A further mode is one folder and one line in a registry.
+- The interface with Rectangle mode alone changes no behaviour, and is kept as a branch cut from `main` that can be
+  offered to rxhanson/Rectangle as it stands.
+- Zone mode is the second mode: a dragged window released over a zone fills that zone.
 - In either mode, holding the peek modifier (Control+Option by default) shows the snap positions of each display:
   the zones in Zone mode, the snap areas and where each lands a window in Rectangle mode.
 - In Zone mode an edit mode opens from the shown zones, in which the mouse drags a zone edge to any size, splits a
   zone in two and combines two zones into one. Done saves the layout, Cancel discards it.
 - Each display keeps its own zone layout, and the layouts export and import with the configuration file.
-- XCTest covers the layout model, every edit operation, the trigger, the Rectangle mode view and the drop.
+- XCTest covers the interface, the layout model, every edit operation, the trigger, the peek and the drop.
 
 ## What the probe found
 
@@ -25,12 +28,17 @@ Read-only, on 2026-12-21.
   `WindowAction` or a `CompoundSnapArea`. Where a window lands is computed by that action's `WindowCalculation`, as
   a fixed fraction of the screen. The landing rects overlap (left half, top left quarter, maximize), so they are
   not a tiling: there is no edge between two of them to drag, and nothing to split or combine.
-- `SnappingManager.handle(event:)` tracks the drag (`windowElement`, `windowId`, `windowMoving`) from an
-  `EventMonitor` whose mask is `leftMouseDown`, `leftMouseUp`, `leftMouseDragged` and `keyDown`. It has no
-  `flagsChanged`, so a modifier pressed while the mouse is still is not seen.
-- `canSnap` already gates upstream snapping on `Defaults.snapModifiers`, an exact match of the modifier flags.
-- `LayoutHelperManager.shared.filter(event)` is the first line of `handle(event:)`: upstream's own pattern for a
-  feature that claims events before snapping sees them.
+- `SnappingManager.handle(event:)` does two jobs in one function. The first is the drag itself: the window under
+  the cursor, whether it is moving or resizing, the restore of its size as it leaves a snap, Escape,
+  `snapModifiers`, the haptic tap and the footprint preview. The second is the choice of target, in three calls:
+  `snapAreaContainingCursor(priorSnapArea:at:)` gives a `SnapArea` (screen, `Directional`, `WindowAction`),
+  `getBoxRect` gives its landing rect for the preview, and `WindowAction.postSnap` applies it on release.
+  `currentSnapArea` holds the target between events. A snap mode replaces the second job only.
+- `snapAreaContainingCursor` applies the edge margins, the corner size, early snapping, neighbouring displays,
+  this fork's menu bar corners and the compound areas, which divide one edge among several actions by cursor
+  position.
+- The event mask is `leftMouseDown`, `leftMouseUp`, `leftMouseDragged` and `keyDown`. It has no `flagsChanged`, so
+  a modifier pressed while the mouse is still is not seen.
 - `FootprintWindow` is the preview: one borderless window at `FootprintStyle.previewLevel`, one rect at a time.
 - `AccessibilityElement.setFrame(_:)` places a window in any rect; `MultiWindowManager` and `TodoManager` use it.
   `AppDelegate.windowHistory` holds the restore rect that a later drag away from a snap uses.
@@ -38,36 +46,92 @@ Read-only, on 2026-12-21.
   `GapCalculation.applyGaps` applies `gapSize` with half gaps on shared edges.
 - This fork's settings are declared in an `extension Defaults`, listed in `Defaults.extraArray` for export and
   import, and listed in `SettingsCatalog`, which `SettingsCatalogTests` enforces.
-- `SnappingManager.snapAreaContainingCursor(priorSnapArea:at:)` gives the snap area at any point: it applies the
-  edge margins, the corner size, early snapping, neighbouring displays, this fork's menu bar corners and the
-  compound areas, which divide one edge among several actions by cursor position. `getBoxRect` gives the landing
-  rect of a snap area.
+- The project uses synchronized folders: a new Swift file or folder needs no `project.pbxproj` edit.
 - Rectangle's default shortcuts use Control+Option with a key. Control+click is a secondary click in macOS.
-- Upstream has no custom zone feature and no open issue for one (`gh issue list -R rxhanson/Rectangle --search`).
+- Upstream merges pull requests from contributors, features among them. `CONTRIBUTING.md` asks for a feature
+  request issue first, so a feature is accepted or declined before its pull request, and for code in the existing
+  style. Upstream has no snap mode or custom zone feature and no open issue for one.
 
 ## Design
 
-### Two snap modes
+### The snap mode interface
 
-A new setting, `snapMode`, is `rectangle` (the default) or `zones`, chosen by a picker at the top of the Snap Areas
-pane. One mode owns every drag:
+`SnappingManager` keeps the drag. It asks the active mode one question, what the target is at the cursor, and
+applies the answer.
 
-- Rectangle mode is upstream's snapping, unchanged.
-- Zone mode: a window drag shows the zones at once and a release over a zone fills it. Upstream's edge snap areas
-  are off. `snapModifiers`, when set, gates a zone drop as it gates an upstream snap. Keyboard shortcuts and menu
-  actions are the same in both modes.
+    protocol SnapMode: AnyObject {
+        var id: String { get }             // stored in the snapMode setting
+        var displayName: String { get }
+        func dragBegan(_ drag: SnapDrag)   // optional: the default does nothing
+        func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget?
+        func dragEnded()                   // optional: the default does nothing
+    }
 
-A zone layout is a tiling of the display's usable frame, stored beside upstream's snap area settings, which Zone
-mode leaves untouched.
+    struct SnapTarget: Equatable {
+        let screen: NSScreen
+        let id: AnyHashable                // equal ids are the same target: no new preview, no new haptic tap
+        let previewRect: CGRect
+        let placement: Placement           // .action(WindowAction) or .frame(CGRect)
+    }
+
+- `SnapDrag` carries what a mode may need of the dragged window: its id, its accessibility element and its current
+  frame.
+- `.action` is applied by `WindowAction.postSnap`, as now. `.frame` is applied by one new function in
+  `SnappingManager`: `AccessibilityElement.setFrame`, with the restore rect recorded in `AppDelegate.windowHistory`
+  so that dragging the window away restores its size as after an upstream snap.
+- A mode gets from the manager, with no code of its own: window lookup, move and resize detection, the size
+  restore, Escape, `snapModifiers`, the haptic tap, the footprint preview and its animation.
+- `RectangleSnapMode` is upstream's behaviour: its `target` calls `snapAreaContainingCursor` and `getBoxRect`,
+  which stay where they are in `SnappingManager`, and returns the `SnapArea` as the target's id with an `.action`
+  placement. Layout Helper's prefetch stays on the `.action` path.
+- `SnapModes` is the registry: `registered`, a list of modes in a fixed order, and `active`. The `snapMode` setting
+  is a string holding the active mode's id; unset means `rectangle`. An id that no registered mode has, as from a
+  configuration exported by a build with more modes, is logged as an error naming the id, shown as unavailable in
+  the picker, and Rectangle mode runs; the setting is not rewritten.
+- The mode picker sits at the top of the Snap Areas pane and is shown only when more than one mode is registered.
+
+What a mode may add is a protocol of its own, adopted only by a mode that has it:
+
+- `SnapPeekProviding`: `peekContent(for screen:)`, what the peek draws for this mode.
+- `SnapModeEditing`: `beginEditing()`, for a mode whose layout the user edits.
+- `SnapModeSettings`: the mode's settings for export and import, and its section of the Snap Areas pane.
+
+Rejected: a mode that claims raw mouse events, as Layout Helper does. The seam is one line, but every mode then
+repeats the drag tracking, and upstream's fixes to it reach none of them.
 
 Rejected: zones taking the drag only while a modifier is held, with upstream's areas live otherwise. Two systems
-would share one drag and hand it back and forth, with a hook at each handover.
+would share one drag and hand it back and forth.
 
 Rejected: editing upstream's snap areas in place. Their landing rects overlap and come from over a hundred
-`WindowCalculation` classes, so a draggable edge would need each of them rewritten against stored sizes, in
-upstream files that change often.
+`WindowCalculation` classes, so a draggable edge would need each of them rewritten against stored sizes.
 
-### Model
+### Adding a mode, and shipping one separately
+
+- A mode is a folder under `Rectangle/SnapModes/`, its tests, and one line in `SnapModes.registered`. Nothing else
+  in the app names it. So a mode is a change of its own: a commit here, or a pull request to any repository that
+  has the interface.
+- Modes are compiled in. Rejected: modes loaded at run time from bundles. The hardened runtime loads only code
+  signed by the app's own team, so a release build could not load a third party's mode, and a loaded mode would
+  run with the app's Accessibility grant.
+
+### The part that can go upstream
+
+- The interface is Step 1 alone: `SnapMode.swift`, `RectangleSnapMode.swift`, `SnapModes.swift`, the `snapMode`
+  setting in `Defaults.swift`, the picker, and the edit to `SnappingManager.swift`. It names nothing of this fork,
+  follows upstream's style, changes no behaviour, and with one mode registered shows no new control.
+- It is written on a branch, `snap-modes`, cut from `origin/main` and pushed to this fork, and tested there with
+  upstream's own test command. `snap-modes` is then merged into `own-build`. Both branches hold the same commits,
+  so if upstream takes them, the next merge of `origin/main` finds the same text on both sides.
+- The peek, Zone mode and the editor are built on `own-build` on top of it. Each could follow as its own pull
+  request if upstream wants it.
+- Offering it is Rob's step, not this plan's: `CLAUDE.md` says this fork sends nothing upstream, and upstream wants
+  a feature request issue before a pull request. The plan ends with the branch ready and the text of that issue
+  drafted in the plan's Outcome. Opening the issue, opening the pull request and changing the rule in `CLAUDE.md`
+  each wait for Rob's word.
+- The fork does not depend on the answer. If upstream declines, `own-build` carries the interface as it carries
+  the rest of this fork's work.
+
+### Zone layout model
 
 - `Zone`: a rect in integer units, 0 to 10000 on each axis, relative to the usable frame. Integers make "these two
   edges are the same line" an exact comparison.
@@ -82,7 +146,7 @@ upstream files that change often.
 - `frames(in:gap:)` maps the units to screen rects in the usable frame, rounded to whole points, with `gapSize`
   applied as upstream applies it: the full gap at a screen edge, half at an edge shared with another zone.
 
-### Edit operations, all pure functions on `ZoneLayout`
+### Zone edit operations, all pure functions on `ZoneLayout`
 
 - `dividers()`: each maximal straight run of edges shared between zones.
 - `move(divider:to:)`: moves that run and every zone edge on it, clamped so no zone falls under the minimum side.
@@ -91,7 +155,15 @@ upstream files that change often.
   pair by that rect.
 - Every operation returns a layout that passes `validate()`.
 
-### Peek: showing the snap positions, common to both modes
+### Zone mode
+
+- `ZoneSnapMode.target(at:drag:prior:)` returns the zone under the cursor: its frame as the preview rect and as a
+  `.frame` placement. The footprint previews it and the manager places the window, as for any mode.
+- `dragBegan` shows every zone of every display in the peek window, so the whole layout is visible during the drag
+  with no modifier; `dragEnded` hides it.
+- Upstream's edge snap areas are off in Zone mode. Keyboard shortcuts and menu actions are the same in both modes.
+
+### Peek: showing the snap positions, common to every mode
 
 - Settings: `snapPeekModifiers` (Control+Option, stored like `snapModifiers`; 0 turns the peek off) and
   `snapPeekHoldDelay` (0.3 s).
@@ -99,40 +171,26 @@ upstream files that change often.
   began, drag ended and the hold timer firing; its output is shown or hidden. The flags must match the setting
   exactly. With no drag, a match starts the hold timer, and a key or mouse press before it fires cancels it, so
   Control+Option+Left never flashes the overlay. During a window drag a match shows the overlay at once.
-- A fork-owned `PassiveEventMonitor` for `flagsChanged`, `keyDown`, `leftMouseDown` and, while the overlay is
-  shown, `mouseMoved` feeds the trigger. `SnappingManager`'s mask is not edited.
+- A `PassiveEventMonitor` of the peek's own, for `flagsChanged`, `keyDown`, `leftMouseDown` and, while the overlay
+  is shown, `mouseMoved`, feeds the trigger. `SnappingManager`'s mask is not edited.
 - `SnapPeekWindow`, one per display: borderless, click-through, at the footprint's level, with the footprint's
-  colour, alpha and border width settings. What it draws is a `SnapPeekContent` value that the mode supplies:
+  colour, alpha and border width settings. It draws the `SnapPeekContent` that the active mode gives through
+  `SnapPeekProviding`; a mode without it has no peek.
   - Zone mode: each zone's outline, its number and its size in points.
   - Rectangle mode: along the screen's edges, one band per snap area with its action's icon and name, and the
     landing rect of the band nearest the cursor. The bands come from sampling `snapAreaContainingCursor` along the
     perimeter of the screen, 1 pt inside it, and joining neighbouring samples that give the same action. Upstream's
     own detection is what is sampled, so the view cannot disagree with a real drag, and a compound area shows as
     the several bands it really is. A band is drawn at least 12 pt deep so a 5 pt margin can be seen. The sampling
-    runs once per show; Step 5 measures it on the Studio Display and coarsens the 4 pt step if it costs over 30 ms.
+    runs once per show; Step 6 measures it on the Studio Display and coarsens the 4 pt step if it costs over 30 ms.
 - The overlay is not shown over a full-screen window, where upstream ignores drags as well.
-- In Zone mode a drag shows the zones with no modifier; the peek adds nothing to it. In Rectangle mode the
-  modifier held during a drag shows the bands while upstream's snapping carries on underneath.
-
-### Dropping a window into a zone
-
-- One hook in `SnappingManager.handle(event:)`, after the Layout Helper line: in Zone mode `SnapZoneManager` takes
-  the mouse events and returns true, so none of upstream's drag handling runs. In Rectangle mode it returns false.
-- `SnapZoneManager` tracks its own drag: the window under the cursor at mouse down, through upstream's
-  `AccessibilityElement.getWindowElementUnderCursor`, and whether its frame has moved without resizing, through
-  upstream's `WindowDragGeometry`. Once it moves, the zones show and the one under the cursor is highlighted.
-- Placement on release is `AccessibilityElement.setFrame` with the zone's frame, and it records the window's
-  restore rect in `AppDelegate.windowHistory`. A later drag of that window restores its size once it moves, as
-  upstream's `unsnapRestore` does in Rectangle mode.
-- Escape during the drag cancels the drop, as it cancels an upstream snap. A release outside every zone, which
-  only a display with no layout shown can give, leaves the window where it is.
-- A switch of mode during a drag takes effect at the next mouse down.
 
 ### Edit mode
 
-- Zone mode only. Entered from: an Edit button on the peek (no drag in progress; it takes a click from either
-  mouse button, since Control is held), "Edit Snap Zones…" in the status menu, and a button in the Snap Areas pane.
-  The menu item and the button are disabled in Rectangle mode.
+- Offered when the active mode adopts `SnapModeEditing`, which Zone mode does. Entered from: an Edit button on the
+  peek (no drag in progress; it takes a click from either mouse button, since Control is held), "Edit Snap Zones…"
+  in the status menu, and a button in the mode's section of the Snap Areas pane. The menu item is disabled in a
+  mode that has no editor.
 - `ZoneEditorWindow`, one per display, takes key and mouse input and stays up with no modifier held. Each display
   edits its own layout.
 - `ZoneEditorModel` holds the working copy and is what the tests drive:
@@ -152,10 +210,30 @@ wanted.
 
 ## Steps
 
-Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a push. New code goes in
-`Rectangle/SnapZones/`, new tests in `RectangleTests/SnapZoneTests.swift` unless a step names another file.
+Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a push. From Step 2 on, new code goes
+in `Rectangle/SnapModes/Zones/` or `Rectangle/SnapModes/Peek/`, and new tests in `RectangleTests/SnapZoneTests.swift`
+unless a step names another file.
 
-### Step 1: layout model
+### Step 1: the interface and Rectangle mode
+
+- On `snap-modes`, cut from `origin/main`: `Rectangle/Snapping/SnapMode.swift` (`SnapMode`, `SnapTarget`,
+  `SnapDrag`), `RectangleSnapMode.swift`, `SnapModes.swift`, the `snapMode` setting in `Defaults.swift` and its
+  `array`, the picker in `SnapAreaSettingsView.swift`, and `SnappingManager.swift`: `currentSnapArea` becomes a
+  `SnapTarget`, the three target calls go through `SnapModes.active`, and the `.frame` placement is added.
+- Tests, `RectangleTests/SnapModeTests.swift`: `testRegistryDefaultsToRectangle`,
+  `testUnknownModeIdRunsRectangleAndIsReported`, `testRectangleModeTargetsMatchSnapAreas` (at points round the
+  screen's edges and in its middle, the mode's target has the action and rect that `snapAreaContainingCursor` and
+  `getBoxRect` give), `testManagerPreviewsAndCommitsTheActiveModesTarget` (a test mode is registered and driven
+  with mouse events), `testEqualTargetIdsAreOneTarget`, `testDragLifecycleCalls`,
+  `testFramePlacementSetsFrameAndRestoreRect`, `testModifiersAndEscapeApplyToAnyMode`,
+  `testPickerHiddenWithOneMode`. `SnappingTests` and `SnappedWindowFitTests` stay green unedited.
+- Done on `snap-modes`: upstream's test command passes (`xcodebuild test` with `CODE_SIGN_IDENTITY=-`, no
+  `OWN_BUILD`), and `git diff --stat origin/main` lists only the files above.
+- Then `snap-modes` is merged into `own-build`, the setting gets its line in `SettingsCatalog`, and the gate
+  passes there. Done: on the installed build, every snap area behaves as before and the Snap Areas pane shows no
+  picker.
+
+### Step 2: zone layout model
 
 - `ZoneLayout.swift`: `Zone`, `ZoneLayout`, `validate()`, the two defaults, `zone(at:)`, `frames(in:gap:)`,
   `Codable`.
@@ -165,7 +243,7 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
   `testCodableRoundTrip`.
 - Done: the tests pass.
 
-### Step 2: edit operations
+### Step 3: zone edit operations
 
 - `ZoneLayoutEditing.swift`: `dividers()`, `move(divider:to:)`, `split(zone:axis:at:)`, `mergeable()`,
   `merge(_:_:)`.
@@ -176,109 +254,120 @@ Each step ends with the gate in `CLAUDE.md` passing, a checkpoint commit and a p
   operations, `validate()` after each).
 - Done: the tests pass.
 
-### Step 3: settings and store
+### Step 4: zone store and settings
 
-- `SnapZoneSettings.swift`: `snapMode` (an `IntEnumDefault`), `snapPeekModifiers`, `snapPeekHoldDelay` and
-  `snapZoneLayouts` in an `extension Defaults`, added to `Defaults.extraArray` and to `SettingsCatalog`.
-  `ZoneStore`: `layout(forDisplay:isLandscape:)`, `save(_:forDisplay:)`, the display UUID lookup, and the
-  notification posted on save.
-- Tests: `testSnapModeDefaultsToRectangle`, `testStoreFallsBackToDefaultPerOrientation`,
-  `testStoreSavesPerDisplay`, `testInvalidStoredLayoutGivesDefault`, `testSettingsExportAndImport` (through a real
-  `Defaults.encoded()` file and `Defaults.load(fileUrl:)`); `SettingsCatalogTests` stays green.
-- Done: the tests pass and an exported configuration holds the four keys.
+- `SnapZoneSettings.swift`: `snapZoneLayouts`, `snapPeekModifiers` and `snapPeekHoldDelay` in an
+  `extension Defaults`, added to `Defaults.extraArray` and to `SettingsCatalog`. `ZoneStore`:
+  `layout(forDisplay:isLandscape:)`, `save(_:forDisplay:)`, the display UUID lookup, and the notification posted
+  on save.
+- Tests: `testStoreFallsBackToDefaultPerOrientation`, `testStoreSavesPerDisplay`,
+  `testInvalidStoredLayoutGivesDefault`, `testSettingsExportAndImport` (through a real `Defaults.encoded()` file
+  and `Defaults.load(fileUrl:)`); `SettingsCatalogTests` stays green.
+- Done: the tests pass and an exported configuration holds the three keys.
 
-### Step 4: peek trigger and overlay, with the zones
+### Step 5: Zone mode
 
-- `SnapPeekTrigger.swift`, `SnapPeekWindow.swift`, `SnapPeekContent.swift`, `SnapPeekManager.swift` (owns the
-  `PassiveEventMonitor`, the trigger, the hold timer through an injected scheduler, and the windows), started from
-  `AppDelegate` and following the settings and screen changes. This step supplies the Zone mode content; Rectangle
-  mode shows nothing yet.
-- Tests: `testHoldShowsAfterDelay` (the injected scheduler is fired by the test, no clock),
-  `testKeyOrClickCancelsHold`, `testDragShowsAtOnce`, `testInexactModifiersDoNotShow`, `testReleaseHides`,
-  `testZeroModifiersNeverShows`, `testZoneContent` (the zones, numbers and sizes for a layout and frame).
-- Done: the tests pass; on the installed build in Zone mode, holding Control+Option shows the zones on every
-  display and Control+Option+Left still moves a window with no flash.
-
-### Step 5: Rectangle mode peek
-
-- `SnapAreaBands.swift`: `bands(perimeterOf:step:areaAt:)`, pure, with the lookup passed in as a closure, and the
-  content built from the bands with each action's icon, name and landing rect. `SnapPeekManager` passes
-  `snapAreaContainingCursor` and `getBoxRect`, and picks the band nearest the cursor on `mouseMoved`.
-- Tests, `RectangleTests/SnapPeekTests.swift`: `testBandsJoinEqualNeighbours`, `testBandsSplitWhereActionChanges`
-  (a bottom edge in thirds gives three bands), `testUnsetAreaLeavesAGap`, `testBandsWrapEachCornerOnce`,
-  `testNearestBand`, `testBandsFromLiveDetectionMatchDefaults` (the manager's real lookup on the test host's
-  screen gives the default landscape areas), `testModeSelectsContent`.
-- Done: the tests pass; the sampling time on the Studio Display is recorded here; on the installed build in
-  Rectangle mode, holding Control+Option shows a band for every configured snap area and the landing rect follows
-  the cursor.
-
-### Step 6: Zone mode drag and drop
-
-- The hook in `SnappingManager.swift`, and `SnapZoneManager.swift`. The mover is a protocol so the test injects
-  one that records the frame.
-- Tests: `testRectangleModeLeavesEventsToUpstream`, `testZoneModeClaimsMouseEvents`,
-  `testDragShowsZonesOnceWindowMoves`, `testResizeDragShowsNothing`, `testDragHighlightsZoneUnderCursor`,
-  `testDropPlacesWindowInZoneFrame`, `testDropRecordsRestoreRect`, `testNextDragRestoresSize`,
-  `testSnapModifiersGateTheDrop`, `testEscapeCancelsDrop`; `SnappingTests` stays green.
+- `ZoneSnapMode.swift`, registered in `SnapModes.registered`; `SnapPeekWindow.swift` and `SnapPeekContent.swift`,
+  used here for the zones shown during a drag.
+- Tests: `testZoneModeIsRegisteredAndPickerShows`, `testTargetIsZoneUnderCursor`, `testTargetIdChangesOnlyAcrossZones`,
+  `testDropPlacesWindowInZoneFrame` (through the manager, with mouse events), `testDragShowsEveryZoneAndEndHides`,
+  `testZoneContent` (the zones, numbers and sizes for a layout and frame), `testRectangleModeUnaffected`.
 - Done: the tests pass; on the installed build in Zone mode a dragged window fills the zone it is released over
   and dragging it away restores its size; in Rectangle mode snapping is as before.
 
+### Step 6: peek
+
+- `SnapPeekTrigger.swift`, `SnapPeekManager.swift` (owns the `PassiveEventMonitor`, the trigger, the hold timer
+  through an injected scheduler, and the windows), started from `AppDelegate` and following the settings and
+  screen changes. `SnapPeekProviding`, adopted by `ZoneSnapMode`, and by `RectangleSnapMode` in an extension:
+  `SnapAreaBands.swift` has `bands(perimeterOf:step:areaAt:)`, pure, with the lookup passed in as a closure, and
+  builds the content with each action's icon, name and landing rect.
+- Tests, `RectangleTests/SnapPeekTests.swift`: `testHoldShowsAfterDelay` (the injected scheduler is fired by the
+  test, no clock), `testKeyOrClickCancelsHold`, `testDragShowsAtOnce`, `testInexactModifiersDoNotShow`,
+  `testReleaseHides`, `testZeroModifiersNeverShows`, `testModeWithoutPeekShowsNothing`,
+  `testActiveModeSuppliesContent`, `testBandsJoinEqualNeighbours`, `testBandsSplitWhereActionChanges` (a bottom
+  edge in thirds gives three bands), `testUnsetAreaLeavesAGap`, `testBandsWrapEachCornerOnce`, `testNearestBand`,
+  `testBandsFromLiveDetectionMatchDefaults` (the real lookup on the test host's screen gives the default landscape
+  areas).
+- Done: the tests pass; the sampling time on the Studio Display is recorded here; on the installed build, holding
+  Control+Option shows the zones in Zone mode and a band for every configured snap area in Rectangle mode, with
+  the landing rect following the cursor, and Control+Option+Left still moves a window with no flash.
+
 ### Step 7: edit mode and settings
 
-- `ZoneEditorModel.swift`, `ZoneEditorWindow.swift`, the Edit button on the peek, the status menu item and the Snap
-  Areas pane's section (the mode picker, the two peek settings and the button), each added to an upstream file by
-  one short hook.
+- `SnapModeEditing` and `SnapModeSettings`, adopted by `ZoneSnapMode`; `ZoneEditorModel.swift`,
+  `ZoneEditorWindow.swift`, the Edit button on the peek, the status menu item, and the Snap Areas pane's sections
+  (the two peek settings, and the active mode's own section).
 - Tests, `RectangleTests/SnapZoneEditorTests.swift`: `testDragDividerMovesAndSnaps`, `testCommandDisablesSnap`,
   `testClickSplitsVerticallyShiftHorizontally`, `testMergeButtonsMatchMergeablePairs`, `testUndoRestoresEachEdit`,
   `testResetGivesDefault`, `testDoneSavesAndCancelDiscards`, `testEachDisplayEditsItsOwnLayout`,
-  `testEditUnavailableInRectangleMode`, `testSettingsModelReadsWritesAndSyncs`.
+  `testEditOfferedOnlyByAnEditingMode`, `testModeSettingsExportAndShowForActiveMode`,
+  `testSettingsModelReadsWritesAndSyncs`.
 - Done: the tests pass; on the installed build, Rob switches to Zone mode, resizes, splits and combines zones on
   the Studio Display, saves, and a dragged window fills the new zones.
 
 ### Last step: docs and close
 
-The outcome goes here, `CLAUDE.md` gains a line only if an invariant needs it, and tomlin256/Rectangle#5 is closed.
+- The doc comment on `SnapMode` says what a mode must do and what the manager does for it, and the one on
+  `SnapModes.registered` says how a mode is added.
+- `CLAUDE.md` gains the `snap-modes` branch and its rule: it holds the interface only, and nothing of this fork's
+  other work.
+- The Outcome holds the drafted text of the upstream feature request, for Rob to send or not.
+- tomlin256/Rectangle#5 is closed.
 
 ## Self-review
 
 ### Assumptions
 
+- `handle(event:)` can hold a `SnapTarget` where it holds a `SnapArea` with no change in behaviour. Step 1's
+  tests compare the two at the same points, and upstream's own tests run unedited.
 - A `PassiveEventMonitor` receives `flagsChanged` while another app is active, as one receives `keyDown` for
-  `SnappingManager` now. Step 4 confirms it first.
+  `SnappingManager` now. Step 6 confirms it first.
 - `snapAreaContainingCursor` with no drag in progress gives the same areas as during one, apart from the Todo
   window case, which needs a dragged window.
 - A display's UUID is stable across reconnects and restarts.
-- `AccessibilityElement.setFrame` during the release of a native drag lands the window, as upstream's snap does
-  through the same call further down. Step 6 confirms it first; if it needs upstream's animated path, the drop
-  goes through `WindowManager` and the plan is updated.
+- `AccessibilityElement.setFrame` during the release of a native drag lands the window. Step 1 confirms it first;
+  if it needs upstream's animated path, the `.frame` placement goes through `WindowManager` and the plan is
+  updated.
 
 ### Risks
 
-- Upstream lines touched: one hook in `SnappingManager.swift`, one line each in `AppDelegate.swift`, the status
-  menu and `SnapAreaSettingsView.swift`. The hook sits at the top of `handle(event:)`, beside Layout Helper's.
-- Zone mode keeps its own drag tracking, so a fix upstream makes to its drag detection does not reach it. It reuses
-  upstream's `WindowDragGeometry` and window lookup to keep that surface small.
+- Step 1 edits `SnappingManager.handle(event:)` where `currentSnapArea` is read and written, about a dozen lines
+  in a function upstream changes often. Until upstream holds the same change, each merge of `origin/main` can
+  conflict there. Step 1 records the count of lines changed in upstream files.
+- Upstream may decline the interface: it accepts a feature only by prior agreement. Then `own-build` keeps it and
+  bears those merges.
+- If upstream takes the interface but changes it in review, `own-build` takes upstream's form at the next merge
+  and the modes are adjusted to it.
+- The interface fits a mode that maps a cursor position to a target rect. An idea that needs more, such as moving
+  other windows on a drop, needs the interface widened first; that is a change to Step 1's files and to the
+  upstream offer.
+- `snap-modes` is a second published branch that must stay free of this fork's other work; the last step puts
+  that rule in `CLAUDE.md`.
 - In Zone mode a drag to the top edge does not maximize; a zone, a shortcut or Rectangle mode does.
 - Todo mode, Layout Helper and snapped window fit follow upstream's snap actions, so they do nothing on a zone drop.
 - Control+Option is the modifier of Rectangle's own shortcuts. The hold delay and the cancel on a key press keep
-  the zones from flashing; if they still intrude, the delay setting grows or the modifier changes.
+  the peek from flashing; if it still intrudes, the delay setting grows or the modifier changes.
 - The Edit button is clicked with Control held, which macOS treats as a secondary click; the button takes both.
 - Secure input (a password field) hides key events from a `PassiveEventMonitor`, so the peek does not show on a
   hold there. Zone mode's drag does not depend on it.
 - A window whose minimum size exceeds its zone stays larger than the zone, as with upstream's snaps.
 - A layout is in units of the usable frame, so it follows a moved Dock or a changed resolution without an edit.
-- One overlay window per display is created on first show and reused; on a screen change they are rebuilt.
-- If upstream adds custom zones itself, this fork's code is dropped in its favour.
+- One peek window per display is created on first show and reused; on a screen change they are rebuilt.
 
 ### Decisions
 
 Rob's, 2026-12-21:
 
 - A snap mode setting: Zone mode or Rectangle mode as per upstream.
-- The peek on a held modifier is common to both modes.
+- The peek on a held modifier is common to every mode.
+- Modes plug in through an interface, and the change that enables them is fit to offer upstream.
 
 Still open, with the plan's choice:
 
-1. Control+Option together as the default peek modifier, rather than either key alone.
-2. One zone layout per display, rather than one per orientation as upstream's snap areas have.
-3. Rectangle mode stays the default mode.
+1. Modes are compiled in, one folder and one registry line each, rather than loaded at run time.
+2. The plan readies the `snap-modes` branch and drafts the upstream feature request; sending anything upstream,
+   and changing the `CLAUDE.md` rule against it, wait for Rob.
+3. Control+Option together as the default peek modifier, rather than either key alone.
+4. One zone layout per display, rather than one per orientation as upstream's snap areas have.
+5. Rectangle mode stays the default mode.

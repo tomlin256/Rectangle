@@ -627,6 +627,9 @@ final class ZoneSnapModeTests: XCTestCase {
     private let key = "snapZoneLayoutsTest"
     private var store: ZoneStore!
     private var presenter: RecordingPeekPresenter!
+    private var peek: SnapPeekManager!
+    private var peekSnapping: SnappingManager!
+    private var activeMode: SnapMode = SnapModes.rectangle
     private var screen: NSScreen!
     private var gap = ZoneSnapMode.Gap(size: 0, skipTop: false)
     private var saved: (snapping: Bool?, mode: String?, modifiers: Int, haptic: Bool?) = (nil, nil, 0, nil)
@@ -661,10 +664,21 @@ final class ZoneSnapModeTests: XCTestCase {
         Defaults.hapticFeedbackOnSnap.enabled = false
         Defaults.snapModifiers.value = 0
         Defaults.snapMode.value = nil
+        // A peek of the tests' own, which shows through the recording presenter and never by the modifiers.
+        peekSnapping = Manager()
+        peekSnapping.isFullScreen = false
+        activeMode = SnapModes.rectangle
+        peek = SnapPeekManager(presenter: presenter, scheduler: ManualPeekScheduler(),
+                               settings: { .init(enabled: false, modifiers: [], holdDelay: 0.3) },
+                               activeMode: { [unowned self] in self.activeMode }, cursor: { .zero })
+        peek.attach(snapping: peekSnapping)
     }
 
     override func tearDown() {
         UserDefaults.standard.removeObject(forKey: key)
+        peek = nil
+        peekSnapping = nil
+        activeMode = SnapModes.rectangle
         Defaults.windowSnapping.enabled = saved.snapping
         Defaults.snapMode.value = saved.mode
         Defaults.snapModifiers.value = saved.modifiers
@@ -676,8 +690,10 @@ final class ZoneSnapModeTests: XCTestCase {
     }
 
     private func mode(_ displays: [ZoneSnapMode.Display]? = nil) -> ZoneSnapMode {
-        ZoneSnapMode(store: store, displays: { [unowned self] in displays ?? [self.left, self.right] },
-                     gap: { [unowned self] in self.gap }, presenter: presenter)
+        let mode = ZoneSnapMode(store: store, displays: { [unowned self] in displays ?? [self.left, self.right] },
+                                gap: { [unowned self] in self.gap }, peek: { [unowned self] in self.peek })
+        activeMode = mode
+        return mode
     }
 
     private func frame(_ target: SnapTarget?) -> CGRect? {
@@ -778,14 +794,20 @@ final class ZoneSnapModeTests: XCTestCase {
         XCTAssertEqual(shown.count, 2, "every display")
         XCTAssertEqual(shown.map(\.content), [mode.peekContent(of: left), mode.peekContent(of: right)])
         XCTAssertEqual(presenter.hides, 0)
+        XCTAssertEqual(mode.peekContents(cursor: .zero, snapping: peekSnapping).map(\.content), shown.map(\.content),
+                       "the same zones as on a held modifier")
+        XCTAssertFalse(mode.peekFollowsCursor)
         mode.dragEnded()
         XCTAssertEqual(presenter.hides, 1)
         XCTAssertFalse(presenter.isShown)
+        mode.dragEnded()
+        XCTAssertEqual(presenter.hides, 1, "a drag ends once")
     }
 
     func testDropPlacesWindowInZoneFrame() throws {
         // The real screen, so that the mouse events and the zones agree on where things are.
-        let mode = ZoneSnapMode(store: store, gap: { [unowned self] in self.gap }, presenter: presenter)
+        let mode = ZoneSnapMode(store: store, gap: { [unowned self] in self.gap }, peek: { [unowned self] in self.peek })
+        activeMode = mode
         SnapModes.registered = [SnapModes.rectangle, mode]
         Defaults.snapMode.value = mode.id
         let live = ZoneSnapMode.Display(screen)
@@ -821,7 +843,7 @@ final class ZoneSnapModeTests: XCTestCase {
     }
 
     func testRectangleModeUnaffected() throws {
-        let mode = ZoneSnapMode(store: store, presenter: presenter)
+        let mode = ZoneSnapMode(store: store, peek: { [unowned self] in self.peek })
         SnapModes.registered = [SnapModes.rectangle, mode]
         XCTAssertTrue(SnapModes.active === SnapModes.rectangle)
 

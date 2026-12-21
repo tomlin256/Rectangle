@@ -168,6 +168,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         self.shortcutManager = ShortcutManager(windowManager: windowManager)
         self.applicationToggle = ApplicationToggle(shortcutManager: shortcutManager)
         self.snappingManager = SnappingManager()
+        SnapPeekManager.shared.start(snapping: snappingManager)
         LayoutHelperManager.refreshMonitoring()
         self.stackBadgeManager = StackBadgeManager()
         self.titleBarManager = TitleBarManager()

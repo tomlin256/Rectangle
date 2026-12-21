@@ -3,8 +3,8 @@
 import Cocoa
 
 /// Zones that tile each display: a window dragged over a zone fills it when released. While a window is
-/// dragged, every zone of every display is shown.
-final class ZoneSnapMode: SnapMode {
+/// dragged, every zone of every display is shown in the peek.
+final class ZoneSnapMode: SnapMode, SnapPeekProviding {
     static let shared = ZoneSnapMode()
 
     /// A display as the mode needs it. `usableFrame` is what the zones tile.
@@ -42,16 +42,16 @@ final class ZoneSnapMode: SnapMode {
     private let store: ZoneStore
     private let displays: () -> [Display]
     private let gap: () -> Gap
-    private let presenter: SnapPeekPresenting
+    private let peek: () -> SnapPeekDragListening
 
     init(store: ZoneStore = .shared,
          displays: @escaping () -> [Display] = { NSScreen.screens.map(Display.init) },
          gap: @escaping () -> Gap = { .current },
-         presenter: SnapPeekPresenting = SnapPeekPresenter.shared) {
+         peek: @escaping () -> SnapPeekDragListening = { SnapPeekManager.shared }) {
         self.store = store
         self.displays = displays
         self.gap = gap
-        self.presenter = presenter
+        self.peek = peek
     }
 
     func layout(of display: Display) -> ZoneLayout {
@@ -85,12 +85,16 @@ final class ZoneSnapMode: SnapMode {
         })
     }
 
+    func peekContents(cursor: CGPoint, snapping: SnappingManager) -> [(screen: NSScreen, content: SnapPeekContent)] {
+        displays().map { ($0.screen, peekContent(of: $0)) }
+    }
+
     func dragBegan(_ drag: SnapDrag) {
-        presenter.show(displays().map { ($0.screen, peekContent(of: $0)) })
+        peek().dragBegan(alwaysShow: true)
     }
 
     func dragEnded() {
-        presenter.hide()
+        peek().dragEnded()
     }
 }
 

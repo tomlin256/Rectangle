@@ -48,6 +48,9 @@ final class SnapPeekView: NSView {
                 NSColor.controlAccentColor.setStroke()
                 path.lineWidth = border + 1
                 path.stroke()
+            case .label:
+                NSColor.black.withAlphaComponent(0.6).setFill()
+                path.fill()
             }
             drawLabel(of: area, in: rect)
         }
@@ -57,7 +60,7 @@ final class SnapPeekView: NSView {
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
         shadow.shadowBlurRadius = 3
-        let titleSize = min(64, max(13, min(rect.width, rect.height) / 4))
+        let titleSize = area.kind == .label ? 12 : min(64, max(13, min(rect.width, rect.height) / 4))
         var lines: [NSAttributedString] = []
         if let title = area.title {
             lines.append(NSAttributedString(string: title, attributes: [
@@ -69,12 +72,13 @@ final class SnapPeekView: NSView {
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular),
                 .foregroundColor: NSColor.white, .shadow: shadow]))
         }
-        let imageSide: CGFloat = area.image == nil ? 0 : 28
+        let imageSide: CGFloat = area.image == nil ? 0 : 26
         let height = lines.reduce(imageSide) { $0 + $1.size().height }
         guard height <= rect.height else { return }
         var top = rect.midY + height / 2
         if let image = area.image {
-            image.draw(in: CGRect(x: rect.midX - imageSide / 2, y: top - imageSide, width: imageSide, height: imageSide))
+            Self.whitened(image).draw(in: CGRect(x: rect.midX - imageSide / 2, y: top - imageSide,
+                                                 width: imageSide, height: imageSide))
             top -= imageSide
         }
         for line in lines {
@@ -82,6 +86,18 @@ final class SnapPeekView: NSView {
             guard size.width <= rect.width else { continue }
             line.draw(at: CGPoint(x: rect.midX - size.width / 2, y: top - size.height))
             top -= size.height
+        }
+    }
+}
+
+extension SnapPeekView {
+    /// `image` with every pixel it draws made white, for the template pictures of window actions.
+    static func whitened(_ image: NSImage) -> NSImage {
+        NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect)
+            NSColor.white.set()
+            rect.fill(using: .sourceAtop)
+            return true
         }
     }
 }

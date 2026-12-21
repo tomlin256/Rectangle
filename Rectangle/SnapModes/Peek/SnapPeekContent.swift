@@ -12,6 +12,8 @@ struct SnapPeekContent: Equatable {
             case band
             /// Where a window lands from the band the cursor is nearest, drawn as an outline.
             case landing
+            /// A name and picture on a dark plate, with no place of its own to mark.
+            case label
         }
 
         /// In AppKit screen coordinates.

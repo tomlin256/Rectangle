@@ -350,6 +350,28 @@ unless a step names another file.
 - Done: the tests pass; the sampling time on the Studio Display is recorded here; on the installed build, holding
   Control+Option shows the zones in Zone mode and a band for every configured snap area in Rectangle mode, with
   the landing rect following the cursor, and Control+Option+Left still moves a window with no flash.
+- Outcome: the code is done and the build is installed.
+  - `SnapPeekManager` is the only user of the presenter. A mode tells it of a drag through
+    `SnapPeekDragListening`: Zone mode with `alwaysShow`, so its zones are up for the whole drag, and Rectangle
+    mode without, so its bands show during a drag only while the modifiers are held. Step 5's direct use of the
+    presenter by `ZoneSnapMode` is replaced by this.
+  - `RectangleSnapMode` gets its peek and its drag calls in an extension in `SnapAreaBands.swift`; its own file,
+    which is on `snap-modes`, is untouched.
+  - After a key, a click or a drop uses up a press of the modifiers, the peek waits until every modifier key is
+    up before it can start again.
+  - A band's name and picture sit on a plate beside it (`SnapPeekContent.Area.Kind.label`), since a band is 12 pt
+    deep. The landing rect is that of a window in the middle of the screen, as `getBoxRect` wants a window.
+  - Sampling: 3.2 ms for a 2880 by 1620 pt screen at the 4 pt step, measured in
+    `testBandsFromLiveDetectionMatchDefaults`. The step stays at 4 pt.
+  - Tests in `SnapPeekTests.swift`: 7 on the trigger, 9 on the manager, 6 on the bands and 4 on the Rectangle
+    mode's peek. Besides those planned: `testDragThatAlwaysShows`, `testHoldCancelledByAKeyNeverShows`,
+    `testEventsFromTheSystemReachTheTrigger`, `testNothingShowsOverAFullscreenWindow`,
+    `testNothingShowsBeforeASnappingManagerIsAttached`, `testPeekOffInTheSettings`,
+    `testContentFollowsTheCursorWhenTheModeAsks`, `testDragsShowAndRefreshReshows`,
+    `testContentHasStripsLabelsAndTheLanding`, `testRectangleModeContentFollowsTheCursor`,
+    `testRectangleModeTellsThePeekOfItsDrags` and `testWhitenedImageKeepsShapeAndTurnsWhite`.
+  - Left for Rob, by hand on the installed build: hold Control+Option in each mode and see the zones or the
+    bands; Control+Option+Left moves a window with no flash.
 
 ### Step 7: edit mode and settings
 

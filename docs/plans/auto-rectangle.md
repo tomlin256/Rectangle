@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#6](https://github.com/tomlin256/Rectangle/issues/6).
 
-Status: approved 2026-12-21; in progress, steps 1 to 5 done.
+Status: approved 2026-12-21; in progress, steps 1 to 6 done; step 7 needs the app installed and a week of use.
 
 ## Goal
 
@@ -39,7 +39,8 @@ Status: approved 2026-12-21; in progress, steps 1 to 5 done.
   In a drag: a `SnapMode` decorator returns the inner mode's target when it has one, else the predicted target
   once the cursor has moved towards it and is within reach; the footprint shows it and release snaps, as now.
 - **Ask.** The footprint appears at the suggested position with a small non-activating panel; Return accepts,
-  Escape or a few seconds declines. Accept and decline both feed the model.
+  Escape or a few seconds declines. Accept and decline both feed the model. (As built, step 6: the two keys
+  are held with a modifier chord, and the panel has a button for each answer.)
 - **Storage and settings.** JSON files in Application Support (the observation log, and each model's state
   under its id), written debounced, versioned, in the configuration export. A section in the Snap Areas pane:
   the setting, a list of what was learned (app, position, probability), Forget per app and Forget all.
@@ -159,7 +160,32 @@ one (Bayesian over the sequence of placements, say) is a second implementation, 
      prior to choose among its actions.
    - Cost: 0.66 µs for each `target(at:)` with an offer to weigh, in the Debug build on this Mac (the
      mean of ten runs of 1,000 calls, `testTargetCost`), over an inner mode that costs nothing.
-6. Ask, the settings section, Forget, export and import. Tests: accept, decline and timeout; the view model.
+6. Done 2026-12-21. Ask, the settings section, Forget, export and import. Tests: accept, decline and timeout;
+   the view model. As built:
+   - Ask: a window that has just opened and is at rest, for which the model is sure enough of a position it
+     is not at, gets the footprint at that position and a panel in its middle (`PlacementQuestion`, drawn
+     by `PlacementQuestionPresenter`). Yes puts the window there and is recorded as accepted; no, or six
+     seconds without an answer, leaves it and is recorded as declined. One question shows at a time, and
+     moving the window by hand, Forget, or a setting that no longer asks takes the question back
+     unanswered.
+   - Deviation, the keys. Return and Escape answer only when held with the modifiers of
+     `autoRectangleAskModifiers` (Control, Option and Command unless set), and the panel's two buttons
+     answer by a click. A bare Return cannot be the answer: the panel never takes the keyboard from the new
+     window, so a bare key could only be had by taking every Return from whatever is being typed there.
+   - Settings: an Auto-Rectangle section under the snap mode's in the Snap Areas pane
+     (`AutoRectangleSection`, model `AutoRectangleSettingsModel`): the setting, taken up at once; one row
+     for each application in the log with its likeliest position, probability and evidence, and Forget;
+     Forget All; whatever stands in the way of learning (`AutoRectangle.problem`). A position is named as
+     the menu names its action, or "Zone N", with its display when there are several.
+   - Deviation, export and import. The six settings travel in the configuration export. What was learned
+     does not: it has its own Export and Import in the section, which write and read the observation log
+     (the model learns afresh from an imported log by replay, cut to the log's capacity; a file that cannot
+     be read or is of a newer version changes nothing and says why). The configuration import refuses a
+     file over 1 MiB, which a full log exceeds, and a configuration file is a thing people pass around,
+     which a record of the applications used on this Mac should not ride along in.
+   - Not checked by a test: that the panel's buttons take a click while another application is frontmost,
+     and that the event tap takes the chord. Both need the installed app with its Accessibility grant, so
+     they are checked by hand in step 7.
 7. Install, a week of Learn only on this Mac, then the plan's Outcome with the hit rate measured by replaying
    the week's log, and the log's size on disk.
 

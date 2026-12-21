@@ -150,6 +150,8 @@ final class PlacementObserverTests: XCTestCase {
     private var bundleIds: [pid_t: String] = [:]
     private var placements: [(window: AccessibilityElement, windowId: CGWindowID?, target: SnapTarget)] = []
     private var observer: PlacementObserver!
+    private var questions: [(entry: PositionMap.Entry, bundleId: String, answer: (Bool) -> Void)] = []
+    private var withdrawals = 0
 
     /// Long enough for a window that keeps still to be observed.
     private let rest = PlacementObserver.settleDelay * 2
@@ -180,6 +182,10 @@ final class PlacementObserverTests: XCTestCase {
             if case .frame(let rect) = target.placement { (window as? ObservedTestWindow)?.appKitFrame = rect }
         }
         placements = []
+        questions = []
+        withdrawals = 0
+        environment.ask = { [unowned self] in self.questions.append(($0, $1, $2)) }
+        environment.withdrawQuestion = { [unowned self] in self.withdrawals += 1 }
         observer = PlacementObserver(environment: environment, isLearning: { [unowned self] in self.learning },
                                      record: { [unowned self] in self.recorded.append($0) })
     }
@@ -536,6 +542,116 @@ final class PlacementObserverTests: XCTestCase {
         XCTAssertEqual(element.current, ObserverFixture.right.screenFlipped)
         XCTAssertEqual(AppDelegate.windowHistory.lastRectangleActions[windowId]?.action, .specified)
         XCTAssertEqual(AppDelegate.windowHistory.lastRectangleActions[windowId]?.rect, ObserverFixture.right.screenFlipped)
+    }
+
+    // MARK: - Asking
+
+    private func askRight() {
+        observer.question = { _, map in map.entry(withId: "0/right") }
+    }
+
+    func testAWindowThatOpensIsAskedAboutOnceItIsAtRestAndYesPutsItThere() throws {
+        askRight()
+        let opened = window(7, at: ObserverFixture.nowhere)
+        observer.windowOpened(opened)
+        XCTAssertTrue(questions.isEmpty, "not before it is at rest")
+        scheduler.advance(by: rest)
+        XCTAssertEqual(questions.map(\.entry.id), ["0/right"])
+        XCTAssertEqual(questions.map(\.bundleId), ["com.example.editor"])
+        XCTAssertTrue(placements.isEmpty)
+        XCTAssertTrue(recorded.isEmpty)
+
+        scheduler.advance(by: 2)
+        questions[0].answer(true)
+        XCTAssertEqual(placements.map(\.windowId), [7])
+        XCTAssertTrue(placements.first?.window === opened)
+        XCTAssertEqual(placements.first?.target, SnapTarget(screen: screen, placement: .frame(ObserverFixture.right)))
+        XCTAssertEqual(recorded.map(\.kind), [.accepted])
+        XCTAssertEqual(recorded.first?.weights, ["0/right": 1])
+        XCTAssertEqual(recorded.first?.positions, ["0/left", "0/right"])
+        XCTAssertEqual(recorded.first?.context.time, Date(timeIntervalSince1970: 5000 + rest + 2), "when it was answered")
+        XCTAssertEqual(observer.recent.map(\.position), ["0/right"], "a yes is a placement")
+
+        questions[0].answer(true)
+        XCTAssertEqual(recorded.count, 1, "an answer counts once")
+        scheduler.advance(by: PlacementObserver.openGrace * 2)
+        XCTAssertEqual(recorded.count, 1, "where it opened is not recorded as well")
+        XCTAssertEqual(withdrawals, 0)
+        XCTAssertEqual(scheduler.pending, 0)
+    }
+
+    func testNoLeavesTheWindowAndCountsAgainstThePosition() {
+        askRight()
+        let opened = window(7, at: ObserverFixture.nowhere)
+        observer.windowOpened(opened)
+        scheduler.advance(by: rest)
+        questions[0].answer(false)
+        XCTAssertTrue(placements.isEmpty)
+        XCTAssertEqual(opened.appKitFrame, ObserverFixture.nowhere)
+        XCTAssertEqual(recorded.map(\.kind), [.declined])
+        XCTAssertEqual(recorded.first?.weights, ["0/right": 1])
+        XCTAssertTrue(observer.recent.isEmpty, "a no is no placement")
+        scheduler.advance(by: PlacementObserver.openGrace * 2)
+        XCTAssertEqual(recorded.count, 1)
+    }
+
+    func testASuggestionComesBeforeAQuestionAndOnlyWindowsThatOpenAreAskedAbout() {
+        askRight()
+        observer.windowChanged(window(5, at: ObserverFixture.nowhere))
+        scheduler.advance(by: rest)
+        XCTAssertTrue(questions.isEmpty, "a window the user moved is not asked about")
+
+        observer.windowOpened(window(6, at: ObserverFixture.right))
+        scheduler.advance(by: rest)
+        XCTAssertTrue(questions.isEmpty, "nor one that opened where it would go")
+
+        suggestRight()
+        observer.windowOpened(window(7, at: ObserverFixture.nowhere))
+        scheduler.advance(by: rest)
+        XCTAssertEqual(placements.map(\.windowId), [7])
+        XCTAssertTrue(questions.isEmpty)
+    }
+
+    func testMovingTheWindowByHandIsTheAnswer() {
+        askRight()
+        let opened = window(7, at: ObserverFixture.nowhere)
+        observer.windowOpened(opened)
+        scheduler.advance(by: rest)
+        XCTAssertEqual(questions.count, 1)
+
+        observer.windowChanged(window(8, at: ObserverFixture.left, pid: 200))
+        scheduler.advance(by: rest)
+        XCTAssertEqual(withdrawals, 0, "another window moving takes no question back")
+
+        opened.appKitFrame = ObserverFixture.left
+        observer.windowChanged(opened)
+        scheduler.advance(by: rest)
+        XCTAssertEqual(withdrawals, 1)
+        XCTAssertEqual(recorded.map(\.kind), [.placedByHand, .placedByHand])
+        XCTAssertEqual(recorded.last?.weights, ["0/left": 1])
+
+        questions[0].answer(true)
+        XCTAssertTrue(placements.isEmpty, "the question that was taken back answers nothing")
+        XCTAssertEqual(recorded.count, 2)
+    }
+
+    func testForgettingOrNoLongerLearningDropsTheQuestion() {
+        askRight()
+        observer.windowOpened(window(7, at: ObserverFixture.nowhere))
+        scheduler.advance(by: rest)
+        observer.forget(bundleId: nil)
+        XCTAssertEqual(withdrawals, 1)
+        questions[0].answer(true)
+        XCTAssertTrue(placements.isEmpty)
+        XCTAssertTrue(recorded.isEmpty)
+
+        observer.windowOpened(window(8, at: ObserverFixture.nowhere))
+        scheduler.advance(by: rest)
+        XCTAssertEqual(questions.count, 2)
+        learning = false
+        questions[1].answer(true)
+        XCTAssertTrue(placements.isEmpty, "turned off while it was asked")
+        XCTAssertTrue(recorded.isEmpty)
     }
 
     // MARK: - Offering in a drag

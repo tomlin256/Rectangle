@@ -60,6 +60,14 @@ final class PlacementLearner {
         log.capacity = capacity
     }
 
+    /// Takes `observations` as the log, cut to the log's capacity, and teaches the model afresh by a
+    /// replay of it.
+    func replaceLog(with observations: [PlacementObservation]) throws {
+        let type = try LearningModels.type(withId: model.id, among: types)
+        log = ObservationLog(capacity: log.capacity, observations: observations)
+        model = Self.replay(log.observations, into: type.make())
+    }
+
     func forget(bundleId: String) {
         model.forget(bundleId: bundleId)
         log.forget(bundleId: bundleId)

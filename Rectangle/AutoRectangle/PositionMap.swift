@@ -37,12 +37,23 @@ struct PositionMap {
         /// `DisplayArrangement.ordered`, a slash, and `position.id`.
         let id: SnapPosition.ID
         let position: SnapPosition
+
+        /// The display's place in `DisplayArrangement.ordered`, read back from `id`.
+        var displayIndex: Int? {
+            Int(id.prefix { $0 != "/" })
+        }
     }
 
     let arrangement: String
     let entries: [Entry]
 
     var ids: [SnapPosition.ID] { entries.map(\.id) }
+
+    /// What the settings call the position of `entry`: its name, with its display where there are several.
+    func name(of entry: Entry) -> String {
+        guard Set(entries.map(\.displayIndex)).count > 1, let index = entry.displayIndex else { return entry.position.name }
+        return String(localized: "\(entry.position.name), display \(index + 1)")
+    }
 
     func entry(withId id: SnapPosition.ID) -> Entry? {
         entries.first { $0.id == id }

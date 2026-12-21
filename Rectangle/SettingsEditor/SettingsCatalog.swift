@@ -181,6 +181,7 @@ enum SettingsCatalog {
         .int(Defaults.autoRectangleLogCapacity, 5000),
         .float(Defaults.autoRectangleProbability, 0.7),
         .float(Defaults.autoRectangleEvidence, 5),
+        .int(Defaults.autoRectangleAskModifiers, 1835008),
         .optionalBool(Defaults.attemptMatchOnNextPrevDisplay),
         .optionalBool(Defaults.centerAcrossDisplays),
         .optionalBool(Defaults.altThirdCycle),

@@ -32,6 +32,12 @@ extension Defaults {
     /// How many observations of an application the learning model has to hold before a window of it is
     /// put anywhere or a position is offered.
     static let autoRectangleEvidence = FloatDefault(key: "autoRectangleEvidence", defaultValue: 5)
+
+    /// The modifier keys held with Return to accept, or with Escape to decline, a position that Ask
+    /// offers for a new window: the raw value of `NSEvent.ModifierFlags`, like `snapModifiers`. Unless set
+    /// it is 1835008, Control with Option and Command. It cannot be none: a bare Return would be taken
+    /// from whatever is being typed into the new window.
+    static let autoRectangleAskModifiers = IntDefault(key: "autoRectangleAskModifiers", defaultValue: 1835008)
 }
 
 /// Auto-Rectangle's settings as they are read together.
@@ -40,12 +46,15 @@ struct AutoRectangleConfiguration: Equatable {
     var modelId: String = DecayedCountModel.modelId
     var logCapacity: Int = ObservationLog.defaultCapacity
     var thresholds = ActingThresholds()
+    /// The raw value of the modifier keys that answer a question with Return or Escape.
+    var askModifiers = 1835008
 
     static var stored: AutoRectangleConfiguration {
         AutoRectangleConfiguration(setting: Defaults.autoRectangle.value,
                                    modelId: Defaults.autoRectangleLearningModel.value ?? DecayedCountModel.modelId,
                                    logCapacity: Defaults.autoRectangleLogCapacity.value,
                                    thresholds: ActingThresholds(probability: Double(Defaults.autoRectangleProbability.value),
-                                                                evidence: Double(Defaults.autoRectangleEvidence.value)))
+                                                                evidence: Double(Defaults.autoRectangleEvidence.value)),
+                                   askModifiers: Defaults.autoRectangleAskModifiers.value)
     }
 }

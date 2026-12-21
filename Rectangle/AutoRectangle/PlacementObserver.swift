@@ -30,6 +30,12 @@ final class PlacementObserver {
         var ownPid: pid_t = ProcessInfo.processInfo.processIdentifier
         /// Puts a window at a target.
         var place: (AccessibilityElement, CGWindowID?, SnapTarget) -> Void = PlacementObserver.place
+        /// Asks the user whether a window of the application with this bundle identifier should go to a
+        /// position, and calls back once with the answer: true to put it there. A question that is
+        /// withdrawn, or that another question replaces, is never answered.
+        var ask: (PositionMap.Entry, String, @escaping (Bool) -> Void) -> Void = { _, _, _ in }
+        /// Takes back the question that is being asked, when there is one.
+        var withdrawQuestion: () -> Void = {}
     }
 
     /// How long a window has to keep its frame to be at rest.
@@ -57,6 +63,11 @@ final class PlacementObserver {
     /// leave it where it is.
     var suggestion: ((PlacementContext, PositionMap) -> PositionMap.Entry?)?
 
+    /// Asked about each window that has just opened and is at rest, when `suggestion` gave nothing: the
+    /// position to ask the user about, or nil to ask nothing. A yes puts the window there and counts for
+    /// the position; a no leaves it and counts against the position.
+    var question: ((PlacementContext, PositionMap) -> PositionMap.Entry?)?
+
     /// Asked once about each window that is dragged: the position to offer while the window heads for
     /// it, or nil to offer none.
     var dragSuggestion: ((PlacementContext, PositionMap) -> PositionMap.Entry?)?
@@ -78,6 +89,8 @@ final class PlacementObserver {
     /// Windows that were placed here within `movedAwayWindow`, with the position each was put at.
     private var placed: [CGWindowID: (token: UUID, position: SnapPosition.ID, observation: PlacementObservation)] = [:]
     private var lastObserved = LastFrames()
+    /// The window the user is being asked about.
+    private var asking: (windowId: CGWindowID?, token: UUID)?
 
     init(environment: Environment = Environment(), isLearning: @escaping () -> Bool,
          record: @escaping (PlacementObservation) -> Void) {
@@ -107,6 +120,10 @@ final class PlacementObserver {
             recent.removeAll()
             opened.removeAll()
             placed.removeAll()
+        }
+        if asking != nil {
+            asking = nil
+            environment.withdrawQuestion()
         }
     }
 
@@ -201,6 +218,11 @@ final class PlacementObserver {
         let context = observation.context
         guard wasOpened else {
             if let windowId {
+                // The user has put it somewhere: that is the answer.
+                if let asking, asking.windowId == windowId {
+                    self.asking = nil
+                    environment.withdrawQuestion()
+                }
                 opened.removeValue(forKey: windowId)
                 // Moved elsewhere just after it was placed: the placement was not wanted.
                 if let was = placed.removeValue(forKey: windowId), observation.restingPosition() != was.position {
@@ -216,6 +238,9 @@ final class PlacementObserver {
             if let windowId { remember(windowId, placedAt: entry.id, in: observation) }
             return
         }
+        if let entry = question?(context, map), (observation.weights[entry.id] ?? 0) < Self.atPosition {
+            return ask(about: entry, for: window, windowId: windowId, seen: observation)
+        }
         guard let windowId else { return commit(observation) }
         let token = UUID()
         opened[windowId] = (token, observation)
@@ -227,6 +252,24 @@ final class PlacementObserver {
             var observation = held.observation
             observation.context.recent = self.recent
             self.commit(observation)
+        }
+    }
+
+    private func ask(about entry: PositionMap.Entry, for window: AccessibilityElement, windowId: CGWindowID?,
+                     seen: PlacementObservation) {
+        let token = UUID()
+        asking = (windowId, token)
+        environment.ask(entry, seen.context.bundleId) { [weak self] accepted in
+            guard let self, self.asking?.token == token else { return }
+            self.asking = nil
+            guard self.isLearning() else { return }
+            var answer = seen
+            answer.context.time = self.environment.now()
+            answer.context.recent = self.recent
+            answer.weights = [entry.id: 1]
+            answer.kind = accepted ? .accepted : .declined
+            if accepted { self.environment.place(window, windowId, entry.position.target) }
+            self.commit(answer)
         }
     }
 

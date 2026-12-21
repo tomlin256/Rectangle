@@ -119,6 +119,14 @@ final class RectangleSnapPositionsTests: XCTestCase {
         }
     }
 
+    func testAPositionIsNamedAsTheMenuNamesItsAction() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let positions = SnapModes.rectangle.positions(on: screen)
+        let left = try XCTUnwrap(positions.first { $0.id == WindowAction.leftHalf.name })
+        XCTAssertEqual(left.name, WindowAction.leftHalf.displayName)
+        XCTAssertFalse(positions.contains { $0.name.isEmpty })
+    }
+
     func testAnActionWhoseResultDependsOnTheWindowIsNoPosition() {
         let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 870)
         XCTAssertNotNil(RectangleSnapPositions.landingRect(of: .leftHalf, visibleFrame: visibleFrame))
@@ -162,6 +170,10 @@ final class ZoneSnapPositionsTests: XCTestCase {
     private func mode(_ store: ZoneStore, gap: CGFloat = 0) -> ZoneSnapMode {
         ZoneSnapMode(store: store, displays: { [unowned self] in [self.left] },
                      gap: { ZoneSnapMode.Gap(size: gap, skipTop: false) })
+    }
+
+    func testZonesAreNamedByTheirNumber() {
+        XCTAssertEqual(mode(makeStore()).positions(of: left).map(\.name).prefix(2), ["Zone 1", "Zone 2"])
     }
 
     func testPositionsAreTheZonesInLayoutOrder() {

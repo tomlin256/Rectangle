@@ -27,6 +27,8 @@ final class AutoRectangle {
             return application.windowElements ?? []
         }
         var frontWindow: () -> AccessibilityElement? = { AccessibilityElement.getFrontWindowElement() }
+        var questionPresenter: () -> PlacementQuestionShowing = { PlacementQuestionPresenter() }
+        var applicationName: (String) -> String = AutoRectangle.applicationName
         var observer = PlacementObserver.Environment()
         var report: (String) -> Void = { message in
             NSLog("%@", message)
@@ -46,6 +48,7 @@ final class AutoRectangle {
     private(set) var observer: PlacementObserver?
     private var files: LearningFiles?
     private var newWindows: NewWindowActionManager?
+    private var question: PlacementQuestion?
     /// The mode that drags snap by while learning is on, kept so that each drag meets the same one.
     private var layer: AutoRectangleSnapMode?
     /// Whether `SnapModes.decorator` is the one set here.
@@ -78,10 +81,21 @@ final class AutoRectangle {
                 self?.saveNow()
             },
         ]
-        let observer = PlacementObserver(environment: environment.observer,
+        question = PlacementQuestion(presenter: environment.questionPresenter(), schedule: environment.observer.schedule,
+                                     modifiers: { [weak self] in
+                                         NSEvent.ModifierFlags(rawValue: UInt(self?.configuration.askModifiers ?? 0))
+                                     })
+        var observing = environment.observer
+        observing.ask = { [weak self] entry, bundleId, answer in
+            guard let self, let question = self.question else { return }
+            question.ask(frame: entry.position.frame, application: self.environment.applicationName(bundleId), completion: answer)
+        }
+        observing.withdrawQuestion = { [weak self] in self?.question?.withdraw() }
+        let observer = PlacementObserver(environment: observing,
                                          isLearning: { [weak self] in self?.isLearning == true },
                                          record: { [weak self] in self?.record($0) })
         observer.suggestion = { [weak self] in self?.suggestion(for: $0, in: $1) }
+        observer.question = { [weak self] in self?.questionSuggestion(for: $0, in: $1) }
         observer.dragSuggestion = { [weak self] in self?.dragSuggestion(for: $0, in: $1) }
         self.observer = observer
         newWindows = NewWindowActionManager(
@@ -109,6 +123,8 @@ final class AutoRectangle {
         observers = []
         newWindows = nil
         observer = nil
+        question?.withdraw()
+        question = nil
         removeDecorator()
         learner = nil
         files = nil
@@ -125,6 +141,9 @@ final class AutoRectangle {
         if let learner, learner.log.capacity != configuration.logCapacity {
             learner.setLogCapacity(configuration.logCapacity)
             scheduleSave()
+        }
+        if !isLearning || configuration.setting != .ask {
+            question?.withdraw()
         }
         if isLearning {
             SnapModes.decorator = { [weak self] inner in self?.layer(over: inner) ?? inner }
@@ -193,6 +212,12 @@ final class AutoRectangle {
         configuration.setting == .always ? likeliest(for: context, in: map) : nil
     }
 
+    /// The position the user is asked about for a window that has just opened: the likeliest, when the
+    /// setting is Ask and the model is sure enough of it.
+    func questionSuggestion(for context: PlacementContext, in map: PositionMap) -> PositionMap.Entry? {
+        configuration.setting == .ask ? likeliest(for: context, in: map) : nil
+    }
+
     /// The position offered while a window is dragged toward it: the likeliest, when the setting is Ask or
     /// Always and the model is sure enough of it. In a drag the footprint is the question, and letting go
     /// over it the answer.
@@ -224,6 +249,65 @@ final class AutoRectangle {
         observer?.forget(bundleId: bundleId)
         pendingSave = UUID()
         saveNow()
+    }
+
+    /// What has been learned about one application.
+    struct Learned: Equatable {
+        let bundleId: String
+        /// The likeliest position among those of the map asked about; nil when nothing was seen of the
+        /// application with these displays and this snap mode.
+        let position: PositionMap.Entry?
+        let probability: Double
+        let evidence: Double
+    }
+
+    /// Every application in the observation log, by bundle identifier, with the position the model holds
+    /// likeliest for it among those of `map`.
+    func learned(in map: PositionMap?) -> [Learned] {
+        guard let learner else { return [] }
+        return Set(learner.log.observations.map(\.context.bundleId)).sorted().map { bundleId in
+            guard let map else { return Learned(bundleId: bundleId, position: nil, probability: 0, evidence: 0) }
+            let context = PlacementContext(bundleId: bundleId, arrangement: map.arrangement, time: environment.observer.now())
+            let top = PlacementLearner.top(of: learner.predictions(for: context, among: map.ids))
+            guard let top, top.evidence > 0 else { return Learned(bundleId: bundleId, position: nil, probability: 0, evidence: 0) }
+            return Learned(bundleId: bundleId, position: map.entry(withId: top.position), probability: top.probability,
+                           evidence: top.evidence)
+        }
+    }
+
+    enum TransferError: Error, Equatable, CustomStringConvertible {
+        /// There is nothing to export, and nowhere to import to, while nothing is being learned.
+        case notLearning
+
+        var description: String {
+            "Auto-Rectangle is not learning, so there is nothing to export or to import into. Turn it on first."
+        }
+    }
+
+    /// The observation log as a file to keep or to take to another Mac.
+    func exportLearned() throws -> Data {
+        guard let learner else { throw TransferError.notLearning }
+        return try learner.log.encoded()
+    }
+
+    /// Replaces what was learned with the log in `data`, as `exportLearned()` gave it: the model learns
+    /// afresh from it, and the files are written. Throws, changing nothing, for data that is not such a
+    /// log or is of a newer version.
+    func importLearned(_ data: Data) throws {
+        guard let learner else { throw TransferError.notLearning }
+        let imported = try ObservationLog(data: data, capacity: configuration.logCapacity)
+        try learner.replaceLog(with: imported.observations)
+        observer?.forget(bundleId: nil)
+        pendingSave = UUID()
+        saveNow()
+    }
+
+    /// The name the Finder shows for the application with `bundleId`, or the identifier when the
+    /// application is not found.
+    static func applicationName(bundleId: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return bundleId }
+        let name = FileManager.default.displayName(atPath: url.path)
+        return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
 
     private func scheduleSave() {

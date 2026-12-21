@@ -64,6 +64,7 @@ final class AutoRectangleTests: XCTestCase {
     private var frontWindow: AccessibilityElement?
     private var placements: [(windowId: CGWindowID?, target: SnapTarget)] = []
     private var mouseDown = false
+    private var questions: QuestionSpy!
     private var savedDecorator: ((SnapMode) -> SnapMode)?
     private var savedSnappingEnabled: Bool?
     private var savedMode: String?
@@ -84,6 +85,7 @@ final class AutoRectangleTests: XCTestCase {
         scheduler = ManualScheduler()
         center = NotificationCenter()
         spy = CreationSpy()
+        questions = QuestionSpy()
         screen = try XCTUnwrap(NSScreen.screens.first)
         configuration = AutoRectangleConfiguration()
         types = [LearningModels.decayedCounts, LastSeenModel.type]
@@ -154,6 +156,8 @@ final class AutoRectangleTests: XCTestCase {
         environment.frontWindow = { [unowned self] in self.frontWindow }
         environment.observer = observer
         environment.report = { [unowned self] in self.reports.append($0) }
+        environment.questionPresenter = { [unowned self] in self.questions }
+        environment.applicationName = { $0 == "com.example.editor" ? "Editor" : "Other" }
         let auto = AutoRectangle(environment: environment)
         made.append(auto)
         return auto
@@ -187,7 +191,7 @@ final class AutoRectangleTests: XCTestCase {
         XCTAssertEqual(AutoRectangleSetting.allCases.map(\.rawValue), [0, 1, 2, 3])
         XCTAssertEqual(AutoRectangleSetting.allCases.map(\.learns), [false, true, true, true])
         for key in ["autoRectangle", "autoRectangleLearningModel", "autoRectangleLogCapacity", "autoRectangleProbability",
-                    "autoRectangleEvidence"] {
+                    "autoRectangleEvidence", "autoRectangleAskModifiers"] {
             XCTAssertTrue(Defaults.extraArray.contains { $0.key == key }, "\(key) exports and imports")
             XCTAssertTrue(SettingsCatalog.entries.contains { $0.key == key }, "\(key) is in the settings editor")
         }
@@ -393,6 +397,242 @@ final class AutoRectangleTests: XCTestCase {
 
         open(21)
         XCTAssertEqual(placements.count, 1, "one move away takes the position under the threshold")
+    }
+
+    // MARK: - Asking
+
+    /// An Auto-Rectangle set to Ask that has seen nine windows of the editor go to the right half.
+    private func asking() -> AutoRectangle {
+        configuration.setting = .ask
+        let auto = make()
+        auto.start()
+        for id in 1...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        return auto
+    }
+
+    func testAskShowsTheLearnedPositionAndYesPutsTheWindowThere() throws {
+        let auto = asking()
+        let learner = try XCTUnwrap(auto.learner)
+        let opened = open(20)
+        XCTAssertEqual(questions.shown.map(\.frame), [ObserverFixture.right])
+        XCTAssertEqual(questions.shown.map(\.application), ["Editor"])
+        XCTAssertEqual(questions.shown.map(\.modifiers), [[.control, .option, .command]])
+        XCTAssertTrue(placements.isEmpty, "nothing moves before the answer")
+
+        questions.press(true)
+        XCTAssertFalse(questions.isShowing)
+        XCTAssertEqual(placements.map(\.windowId), [20])
+        XCTAssertEqual(opened.appKitFrame, ObserverFixture.right)
+        XCTAssertEqual(learner.log.observations.count, 10)
+        XCTAssertEqual(learner.log.observations.last?.kind, .accepted)
+        XCTAssertEqual(learner.log.observations.last?.weights, ["0/right": 1])
+    }
+
+    func testNoOrNoAnswerCountsAgainstThePositionUntilItIsNotAskedAgain() throws {
+        let auto = asking()
+        let learner = try XCTUnwrap(auto.learner)
+        open(20)
+        questions.press(false)
+        XCTAssertEqual(learner.log.observations.last?.kind, .declined)
+        XCTAssertTrue(placements.isEmpty)
+
+        open(21)
+        XCTAssertEqual(questions.shown.count, 1, "one no takes the position under the threshold")
+
+        for id in 30...40 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        open(22)
+        XCTAssertEqual(questions.shown.count, 2, "and the habit brings the question back")
+        scheduler.advance(by: PlacementQuestion.timeout)
+        XCTAssertFalse(questions.isShowing)
+        XCTAssertEqual(learner.log.observations.last?.kind, .declined, "left unanswered")
+        XCTAssertTrue(placements.isEmpty)
+    }
+
+    func testAQuestionIsTakenBackWhenTheSettingStopsAsking() {
+        let auto = asking()
+        open(20)
+        XCTAssertTrue(questions.isShowing)
+        configuration.setting = .learnOnly
+        center.post(name: .configImported, object: nil)
+        XCTAssertFalse(questions.isShowing)
+        open(21)
+        XCTAssertEqual(questions.shown.count, 1, "Learn only asks nothing")
+
+        configuration.setting = .ask
+        center.post(name: .configImported, object: nil)
+        open(22)
+        XCTAssertTrue(questions.isShowing)
+        auto.stop()
+        XCTAssertFalse(questions.isShowing)
+        XCTAssertTrue(placements.isEmpty)
+    }
+
+    func testTheModifiersAreTheSettings() {
+        configuration.askModifiers = Int(NSEvent.ModifierFlags.shift.rawValue)
+        _ = asking()
+        open(20)
+        XCTAssertEqual(questions.shown.map(\.modifiers), [[.shift]])
+    }
+
+    // MARK: - What was learned
+
+    func testWhatWasLearnedIsListedByApplication() throws {
+        let auto = make()
+        XCTAssertTrue(auto.learned(in: ObserverFixture.map(screen: screen)).isEmpty, "before it starts")
+        auto.start()
+        for id in 1...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        drag(window(50, at: ObserverFixture.left, pid: 200))
+        scheduler.advance(by: rest)
+
+        let map = ObserverFixture.map(screen: screen)
+        let learned = auto.learned(in: map)
+        XCTAssertEqual(learned.map(\.bundleId), ["com.example.editor", "com.example.other"])
+        XCTAssertEqual(learned.map(\.position?.id), ["0/right", "0/left"])
+        XCTAssertEqual(learned[0].evidence, evidence(auto))
+        XCTAssertGreaterThan(learned[0].probability, 0.85)
+        XCTAssertEqual(learned[1].evidence, 1)
+
+        let elsewhere = auto.learned(in: ObserverFixture.map(screen: screen, arrangement: "other displays"))
+        XCTAssertEqual(elsewhere.map(\.bundleId), ["com.example.editor", "com.example.other"])
+        XCTAssertEqual(elsewhere.map(\.position), [nil, nil], "nothing was seen with those displays")
+        XCTAssertEqual(auto.learned(in: nil).map(\.position), [nil, nil], "the snap mode lists no positions")
+    }
+
+    func testTheSettingsModelListsForgetsAndWritesTheSetting() throws {
+        let auto = make()
+        auto.start()
+        for id in 1...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        drag(window(50, at: ObserverFixture.left, pid: 200))
+        scheduler.advance(by: rest)
+
+        let model = AutoRectangleSettingsModel(
+            auto: auto, read: { [unowned self] in self.configuration.setting },
+            write: { [unowned self] in self.configuration.setting = $0 },
+            positions: { [unowned self] in ObserverFixture.map(screen: self.screen) },
+            applicationName: { $0 == "com.example.editor" ? "editor" : "Other" }, center: center)
+        XCTAssertEqual(model.setting, .learnOnly)
+        XCTAssertTrue(model.isLearning)
+        XCTAssertNil(model.problem)
+        XCTAssertEqual(model.rows.map(\.application), ["editor", "Other"], "by name, whatever its case")
+        XCTAssertEqual(model.rows.map(\.id), ["com.example.editor", "com.example.other"])
+        XCTAssertEqual(model.rows.last?.detail, "left · 60% · 1 windows")
+        XCTAssertTrue(try XCTUnwrap(model.rows.first).detail.hasPrefix("right · "))
+
+        model.setting = .always
+        XCTAssertEqual(configuration.setting, .always)
+        XCTAssertEqual(auto.configuration.setting, .always, "taken up at once")
+        open(20)
+        XCTAssertEqual(placements.map(\.windowId), [20])
+
+        model.forget(try XCTUnwrap(model.rows.first))
+        XCTAssertEqual(model.rows.map(\.id), ["com.example.other"])
+        XCTAssertEqual(evidence(auto), 0)
+        XCTAssertEqual(try files.loadLog().observations.map(\.context.bundleId), ["com.example.other"])
+        model.forgetAll()
+        XCTAssertTrue(model.rows.isEmpty)
+        XCTAssertTrue(try files.loadLog().observations.isEmpty)
+
+        model.setting = .off
+        XCTAssertFalse(model.isLearning)
+        XCTAssertFalse(auto.isLearning)
+
+        configuration.setting = .ask
+        center.post(name: .configImported, object: nil)
+        XCTAssertEqual(model.setting, .ask, "an import shows")
+        XCTAssertTrue(model.isLearning)
+    }
+
+    func testTheSettingsModelShowsWhatStandsInTheWay() {
+        configuration.modelId = "no-such-model"
+        let auto = make()
+        auto.start()
+        let model = AutoRectangleSettingsModel(auto: auto, read: { .learnOnly }, write: { _ in }, positions: { nil },
+                                               applicationName: { $0 }, center: center)
+        XCTAssertEqual(model.problem, auto.problem)
+        XCTAssertNotNil(model.problem)
+        XCTAssertFalse(model.isLearning)
+        XCTAssertTrue(model.rows.isEmpty)
+    }
+
+    // MARK: - Export and import
+
+    func testWhatWasLearnedIsExportedAndImported() throws {
+        let auto = make()
+        auto.start()
+        for id in 1...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        let before = evidence(auto)
+        let exported = try auto.exportLearned()
+        XCTAssertEqual(try ObservationLog(data: exported).observations.count, 9)
+
+        auto.forget(bundleId: nil)
+        XCTAssertEqual(evidence(auto), 0)
+        try auto.importLearned(exported)
+        XCTAssertEqual(evidence(auto), before, "the model learned afresh from the log")
+        XCTAssertEqual(try files.loadLog().observations.count, 9, "and the files are written at once")
+        XCTAssertNotNil(try files.loadState(modelId: "decayed-counts"))
+
+        XCTAssertThrowsError(try auto.importLearned(Data("not a log".utf8)))
+        XCTAssertThrowsError(try auto.importLearned(Data("{\"version\":99,\"observations\":[]}".utf8))) { error in
+            XCTAssertTrue("\(error)".contains("99"), "\(error)")
+        }
+        XCTAssertEqual(evidence(auto), before, "a file that cannot be read changes nothing")
+        XCTAssertEqual(try files.loadLog().observations.count, 9)
+    }
+
+    func testAnImportIsCutToTheLogCapacity() throws {
+        let auto = make()
+        auto.start()
+        for id in 1...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        let exported = try auto.exportLearned()
+        configuration.logCapacity = 4
+        center.post(name: .configImported, object: nil)
+        try auto.importLearned(exported)
+        XCTAssertEqual(auto.learner?.log.observations.count, 4)
+        XCTAssertEqual(evidence(auto), 3.8, accuracy: 0.2, "the model knows what the log holds")
+    }
+
+    func testThereIsNothingToExportOrImportWhileOff() throws {
+        configuration.setting = .off
+        let auto = make()
+        auto.start()
+        XCTAssertThrowsError(try auto.exportLearned()) { XCTAssertEqual($0 as? AutoRectangle.TransferError, .notLearning) }
+        XCTAssertThrowsError(try auto.importLearned(Data())) { XCTAssertEqual($0 as? AutoRectangle.TransferError, .notLearning) }
+        XCTAssertTrue(AutoRectangle.TransferError.notLearning.description.contains("Turn it on"))
+    }
+
+    func testTheSettingsModelExportsToAndImportsFromAFile() throws {
+        let auto = make()
+        auto.start()
+        for id in 1...9 { drag(window(CGWindowID(id), at: ObserverFixture.right)) }
+        scheduler.advance(by: rest)
+        let model = AutoRectangleSettingsModel(auto: auto, read: { .learnOnly }, write: { _ in },
+                                               positions: { [unowned self] in ObserverFixture.map(screen: self.screen) },
+                                               applicationName: { $0 }, center: center)
+        // Somewhere of the user's choosing, which is there before anything is saved to it.
+        let folder = directory.appendingPathComponent("chosen")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("exported.json")
+        model.exportLearned(to: url)
+        XCTAssertNil(model.transferProblem)
+        XCTAssertEqual(try ObservationLog(data: Data(contentsOf: url)).observations.count, 9)
+
+        model.forgetAll()
+        model.importLearned(from: url)
+        XCTAssertNil(model.transferProblem)
+        XCTAssertEqual(model.rows.map(\.id), ["com.example.editor"])
+
+        model.importLearned(from: folder.appendingPathComponent("no such file.json"))
+        XCTAssertNotNil(model.transferProblem)
+        XCTAssertEqual(model.rows.map(\.id), ["com.example.editor"], "and nothing changed")
+        try Data("{\"version\":99,\"observations\":[]}".utf8).write(to: url)
+        model.importLearned(from: url)
+        XCTAssertTrue(try XCTUnwrap(model.transferProblem).contains("99"))
+        model.exportLearned(to: url)
+        XCTAssertNil(model.transferProblem, "the next one that goes well clears it")
     }
 
     // MARK: - Offering in a drag

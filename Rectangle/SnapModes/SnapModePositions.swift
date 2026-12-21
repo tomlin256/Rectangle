@@ -9,10 +9,20 @@ struct SnapPosition: Equatable {
     /// Names the position among the positions of its display. It is the same at every launch for as long
     /// as the position is the same place, and another id once the place has changed.
     let id: ID
+    /// What the settings call the position.
+    let name: String
     /// Where a window lands, in AppKit screen coordinates.
     let frame: CGRect
     /// The target that puts a window there.
     let target: SnapTarget
+
+    /// A position called `name`, or by its id when no name is given.
+    init(id: ID, name: String? = nil, frame: CGRect, target: SnapTarget) {
+        self.id = id
+        self.name = name ?? id
+        self.frame = frame
+        self.target = target
+    }
 }
 
 /// A snap mode that can list every position it has on a display, not only the one under a cursor.
@@ -88,11 +98,12 @@ enum RectangleSnapPositions {
         return first == second ? first : nil
     }
 
-    /// The positions of a display with these snap areas. A position's id is the name of its action.
+    /// The positions of a display with these snap areas. A position's id is the name of its action, and
+    /// its name the one the menu gives the action.
     static func positions(areas: [Directional: SnapAreaConfig], screen: NSScreen, visibleFrame: CGRect) -> [SnapPosition] {
         actions(of: areas).compactMap { action, directional in
             guard let frame = landingRect(of: action, visibleFrame: visibleFrame) else { return nil }
-            return SnapPosition(id: action.name, frame: frame,
+            return SnapPosition(id: action.name, name: action.displayName ?? action.name, frame: frame,
                                 target: SnapTarget(screen: screen, placement: .action(action), previewOrigin: directional))
         }
     }
@@ -112,11 +123,11 @@ extension ZoneSnapMode: SnapModePositions {
         "zone:\(zone.minX),\(zone.minY),\(zone.maxX),\(zone.maxY)"
     }
 
-    /// The zones of `display`, in the layout's order.
+    /// The zones of `display`, in the layout's order, named by the number the peek shows on each.
     func positions(of display: Display) -> [SnapPosition] {
-        zip(layout(of: display).zones, zoneFrames(of: display)).map { zone, frame in
-            SnapPosition(id: Self.positionId(of: zone), frame: frame,
-                         target: SnapTarget(screen: display.screen, placement: .frame(frame)))
+        zip(layout(of: display).zones, zoneFrames(of: display)).enumerated().map { index, zone in
+            SnapPosition(id: Self.positionId(of: zone.0), name: String(localized: "Zone \(index + 1)"), frame: zone.1,
+                         target: SnapTarget(screen: display.screen, placement: .frame(zone.1)))
         }
     }
 

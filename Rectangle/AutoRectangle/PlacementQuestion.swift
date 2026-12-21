@@ -129,7 +129,7 @@ final class PlacementQuestionPresenter: PlacementQuestionShowing {
 
         armed.value = modifiers
         let armed = self.armed
-        let monitor = ActiveEventMonitor(mask: .keyDown, filterer: { event in
+        let tap = ActiveEventMonitor(mask: .keyDown, filterer: { event in
             // On the tap's thread: a press that answers is taken from the application.
             guard let required = armed.value else { return false }
             return PlacementQuestion.answer(forKeyCode: event.keyCode, flags: event.modifierFlags, required: required) != nil
@@ -139,8 +139,8 @@ final class PlacementQuestionPresenter: PlacementQuestionShowing {
             else { return }
             self.answer?(accepted)
         })
-        monitor.start()
-        keys = monitor
+        tap.start()
+        keys = tap
     }
 
     func hide() {

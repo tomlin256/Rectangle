@@ -824,57 +824,76 @@ final class SnapPeekSettingsModelTests: XCTestCase {
         XCTAssertEqual(SnapPeekSettingsModel.name(of: [.control, .option, .shift, .command]), "⌃⌥⇧⌘")
     }
 
-    func testSkipPickerOptionsAndCustom() {
-        let saved = Defaults.snapZoneSkipModifiers.value
-        defer { Defaults.snapZoneSkipModifiers.value = saved }
+    func testKeyPickerOptionsAndCustom() {
+        let saved = Defaults.snapZoneModifiers.value
+        defer { Defaults.snapZoneModifiers.value = saved }
         let shift = Int(NSEvent.ModifierFlags.shift.rawValue)
-        Defaults.snapZoneSkipModifiers.value = shift
+        Defaults.snapZoneModifiers.value = shift
         let center = NotificationCenter()
-        let model = ZoneSkipSettingsModel(center: center)
+        let model = ZoneKeySettingsModel(center: center)
         XCTAssertEqual(model.modifiers, shift)
         XCTAssertEqual(model.options.map(\.name), ["None", "⇧", "⌃", "⌥", "⌘"])
-        XCTAssertEqual(model.options.first?.id, Defaults.noSkipModifiers)
+        XCTAssertEqual(model.options.first?.id, Defaults.noZoneModifiers)
         XCTAssertEqual(model.keyName, "⇧")
-        XCTAssertTrue(ZoneSettingsSection.footer(keyName: model.keyName).contains("Hold ⇧ as you drag"))
+        XCTAssertTrue(ZoneSettingsSection.footer(keyName: model.keyName, action: .snap).contains("Without ⇧ the window stays"))
 
         // An import is read as it is, even a set the picker does not offer, and not written back.
         let controlShift = Int(NSEvent.ModifierFlags([.control, .shift]).rawValue)
-        Defaults.snapZoneSkipModifiers.value = controlShift
+        Defaults.snapZoneModifiers.value = controlShift
         XCTAssertEqual(model.modifiers, shift, "nothing is read until the import is announced")
         center.post(name: .configImported, object: nil)
         XCTAssertEqual(model.modifiers, controlShift)
         XCTAssertEqual(model.options.last, .init(id: controlShift, name: "⌃⇧"))
         XCTAssertEqual(model.options.count, 6)
         XCTAssertEqual(model.keyName, "⌃⇧")
-        XCTAssertEqual(Defaults.snapZoneSkipModifiers.value, controlShift)
+        XCTAssertEqual(Defaults.snapZoneModifiers.value, controlShift)
 
         // Every stored value that names no key selects "None".
-        for off in [Defaults.noSkipModifiers, -7] {
-            Defaults.snapZoneSkipModifiers.value = off
+        for off in [Defaults.noZoneModifiers, -7] {
+            Defaults.snapZoneModifiers.value = off
             center.post(name: .configImported, object: nil)
-            XCTAssertEqual(model.modifiers, Defaults.noSkipModifiers)
+            XCTAssertEqual(model.modifiers, Defaults.noZoneModifiers)
             XCTAssertEqual(model.options.count, 5)
             XCTAssertNil(model.keyName)
-            XCTAssertEqual(Defaults.snapZoneSkipModifiers.value, off, "read, not rewritten")
+            XCTAssertEqual(Defaults.snapZoneModifiers.value, off, "read, not rewritten")
         }
-        let plain = ZoneSettingsSection.footer(keyName: nil)
+        let plain = ZoneSettingsSection.footer(keyName: nil, action: .snap)
         XCTAssertFalse(plain.contains("Hold"))
-        XCTAssertTrue(ZoneSettingsSection.footer(keyName: "⇧").hasPrefix(plain))
+        XCTAssertEqual(ZoneSettingsSection.footer(keyName: nil, action: .dropFree), plain, "with no key the action is moot")
+        let dropFree = ZoneSettingsSection.footer(keyName: "⇧", action: .dropFree)
+        XCTAssertTrue(dropFree.hasPrefix(plain))
+        XCTAssertTrue(dropFree.contains("Hold ⇧ as you drag to leave the window"))
     }
 
-    func testSkipPickerWritesDefault() {
-        let saved = Defaults.snapZoneSkipModifiers.value
-        defer { Defaults.snapZoneSkipModifiers.value = saved }
-        Defaults.snapZoneSkipModifiers.value = Int(NSEvent.ModifierFlags.shift.rawValue)
-        let model = ZoneSkipSettingsModel(center: NotificationCenter())
+    func testKeyActionPickerReadsAndWritesDefault() {
+        let saved = Defaults.snapZoneKeyAction.value
+        defer { Defaults.snapZoneKeyAction.value = saved }
+        Defaults.snapZoneKeyAction.value = .snap
+        let center = NotificationCenter()
+        let model = ZoneKeySettingsModel(center: center)
+        XCTAssertEqual(model.action, .snap)
+        model.action = .dropFree
+        XCTAssertEqual(Defaults.snapZoneKeyAction.value, .dropFree)
+        XCTAssertEqual(UserDefaults.standard.integer(forKey: "snapZoneKeyAction"), 1)
+        Defaults.snapZoneKeyAction.value = .snap
+        XCTAssertEqual(model.action, .dropFree, "nothing is read until the import is announced")
+        center.post(name: .configImported, object: nil)
+        XCTAssertEqual(model.action, .snap)
+    }
+
+    func testKeyPickerWritesDefault() {
+        let saved = Defaults.snapZoneModifiers.value
+        defer { Defaults.snapZoneModifiers.value = saved }
+        Defaults.snapZoneModifiers.value = Int(NSEvent.ModifierFlags.shift.rawValue)
+        let model = ZoneKeySettingsModel(center: NotificationCenter())
         model.modifiers = Int(NSEvent.ModifierFlags.option.rawValue)
-        XCTAssertEqual(Defaults.snapZoneSkipModifiers.value, Int(NSEvent.ModifierFlags.option.rawValue))
-        XCTAssertEqual(ZoneSnapMode.storedSkipModifiers, .option)
-        model.modifiers = Defaults.noSkipModifiers
-        XCTAssertEqual(Defaults.snapZoneSkipModifiers.value, -1)
+        XCTAssertEqual(Defaults.snapZoneModifiers.value, Int(NSEvent.ModifierFlags.option.rawValue))
+        XCTAssertEqual(ZoneSnapMode.storedModifiers, .option)
+        model.modifiers = Defaults.noZoneModifiers
+        XCTAssertEqual(Defaults.snapZoneModifiers.value, -1)
         XCTAssertEqual(UserDefaults.standard.integer(forKey: "snapZoneSkipModifiers"), -1,
                        "stored as a value that is not read as unset at the next launch")
-        XCTAssertEqual(ZoneSnapMode.storedSkipModifiers, [])
+        XCTAssertEqual(ZoneSnapMode.storedModifiers, [])
     }
 
     func testActiveModeFollowsTheSetting() {

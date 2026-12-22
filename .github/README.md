@@ -12,7 +12,8 @@ in [Rectangle's README](/README.md) about shortcuts, snap areas and tiling holds
 ## What it adds to Rectangle
 
 - **Zones.** A second snap mode, with zones of your own for each display instead of the fixed snap areas. Choose it and
-  edit the zones with the mouse in Settings > Snap Areas. Hold Shift during a drag to drop the window without snapping.
+  edit the zones with the mouse in Settings > Snap Areas. Hold Shift as you drag to see the zones and snap to one;
+  a plain drag leaves the window where you drop it. The settings can change the key, or swap the two.
 - **Peek.** Hold Control and Option to see where windows can snap.
 - **Auto-Zones.** Learns where each app's windows come to rest. It only learns, unless you set it to offer the learned
   position (Ask) or to put new windows there (Always). What it learns stays on your Mac.

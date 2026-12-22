@@ -653,7 +653,10 @@ final class ZoneStoreTests: XCTestCase {
         let entries = Dictionary(uniqueKeysWithValues: SettingsCatalog.entries.map { ($0.key, $0) })
         XCTAssertEqual(entries["snapPeekModifiers"]?.defaultValue.int, controlOption)
         XCTAssertEqual(entries["snapZoneSkipModifiers"]?.defaultValue.int, Int(NSEvent.ModifierFlags.shift.rawValue))
-        XCTAssertEqual(Defaults.snapZoneSkipModifiers.key, "snapZoneSkipModifiers")
+        XCTAssertEqual(Defaults.snapZoneModifiers.key, "snapZoneSkipModifiers")
+        XCTAssertEqual(entries["snapZoneKeyAction"]?.defaultValue.int, ZoneKeyAction.snap.rawValue)
+        XCTAssertEqual(Defaults.snapZoneKeyAction.key, "snapZoneKeyAction")
+        XCTAssertEqual(ZoneKeyAction.allCases.map(\.rawValue), [0, 1], "stored values")
         XCTAssertEqual(entries["snapPeekHoldDelay"]?.defaultValue.float, 0.3)
         XCTAssertEqual(entries["snapPeek"]?.defaultValue.bool, true)
         XCTAssertNil(entries["snapZoneLayouts"]?.defaultValue.string)
@@ -664,19 +667,20 @@ final class ZoneStoreTests: XCTestCase {
     }
 
     func testSettingsExportAndImport() throws {
-        let keys = ["snapZoneLayouts", "snapZoneSkipModifiers", "snapPeek", "snapPeekModifiers", "snapPeekHoldDelay"]
+        let keys = ["snapZoneLayouts", "snapZoneSkipModifiers", "snapZoneKeyAction", "snapPeek", "snapPeekModifiers",
+                    "snapPeekHoldDelay"]
         // `Defaults.load` also applies the file's shortcuts; they are put back afterwards.
         let shortcutKeys = WindowAction.active.map(\.name)
         let savedShortcuts = shortcutKeys.map { UserDefaults.standard.object(forKey: $0) }
         let savedLayouts = Defaults.snapZoneLayouts.value
         let saved = (Defaults.snapPeek.enabled, Defaults.snapPeekModifiers.value, Defaults.snapPeekHoldDelay.value)
-        let savedSkip = Defaults.snapZoneSkipModifiers.value
+        let savedKey = (Defaults.snapZoneModifiers.value, Defaults.snapZoneKeyAction.value)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {
             Defaults.snapZoneLayouts.load(from: CodableDefault(string: savedLayouts))
             if savedLayouts == nil { UserDefaults.standard.removeObject(forKey: "snapZoneLayouts") }
             (Defaults.snapPeek.enabled, Defaults.snapPeekModifiers.value, Defaults.snapPeekHoldDelay.value) = saved
-            Defaults.snapZoneSkipModifiers.value = savedSkip
+            (Defaults.snapZoneModifiers.value, Defaults.snapZoneKeyAction.value) = savedKey
             for (key, value) in zip(shortcutKeys, savedShortcuts) {
                 if let value { UserDefaults.standard.set(value, forKey: key) }
                 else { UserDefaults.standard.removeObject(forKey: key) }
@@ -693,13 +697,15 @@ final class ZoneStoreTests: XCTestCase {
         Defaults.snapPeek.enabled = false
         Defaults.snapPeekModifiers.value = Int(NSEvent.ModifierFlags.option.rawValue)
         Defaults.snapPeekHoldDelay.value = 1.5
-        Defaults.snapZoneSkipModifiers.value = Defaults.noSkipModifiers
+        Defaults.snapZoneModifiers.value = Defaults.noZoneModifiers
+        Defaults.snapZoneKeyAction.value = .dropFree
         let exported = try XCTUnwrap(Defaults.encoded())
         let converted = try XCTUnwrap(Defaults.convert(jsonString: exported)).defaults
         XCTAssertEqual(converted["snapPeek"]?.bool, false)
         XCTAssertEqual(converted["snapPeekModifiers"]?.int, Int(NSEvent.ModifierFlags.option.rawValue))
         XCTAssertEqual(converted["snapPeekHoldDelay"]?.float, 1.5)
-        XCTAssertEqual(converted["snapZoneSkipModifiers"]?.int, Defaults.noSkipModifiers)
+        XCTAssertEqual(converted["snapZoneSkipModifiers"]?.int, Defaults.noZoneModifiers)
+        XCTAssertEqual(converted["snapZoneKeyAction"]?.int, ZoneKeyAction.dropFree.rawValue)
         XCTAssertEqual(converted["snapZoneLayouts"]?.string?.contains("export-test"), true)
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -709,7 +715,8 @@ final class ZoneStoreTests: XCTestCase {
         Defaults.snapPeek.enabled = true
         Defaults.snapPeekModifiers.value = controlOption
         Defaults.snapPeekHoldDelay.value = 0.3
-        Defaults.snapZoneSkipModifiers.value = 131072
+        Defaults.snapZoneModifiers.value = 131072
+        Defaults.snapZoneKeyAction.value = .snap
         XCTAssertEqual(shared.layout(forDisplay: "export-test", isLandscape: true), .columns(2))
 
         Defaults.load(fileUrl: file, notificationCenter: NotificationCenter())
@@ -717,7 +724,8 @@ final class ZoneStoreTests: XCTestCase {
         XCTAssertFalse(Defaults.snapPeek.enabled)
         XCTAssertEqual(Defaults.snapPeekModifiers.value, Int(NSEvent.ModifierFlags.option.rawValue))
         XCTAssertEqual(Defaults.snapPeekHoldDelay.value, 1.5)
-        XCTAssertEqual(Defaults.snapZoneSkipModifiers.value, Defaults.noSkipModifiers, "off survives an export")
+        XCTAssertEqual(Defaults.snapZoneModifiers.value, Defaults.noZoneModifiers, "off survives an export")
+        XCTAssertEqual(Defaults.snapZoneKeyAction.value, .dropFree)
     }
 }
 
@@ -766,9 +774,11 @@ final class ZoneSnapModeTests: XCTestCase {
     private var activeMode: SnapMode = SnapModes.rectangle
     private var screen: NSScreen!
     private var gap = ZoneSnapMode.Gap(size: 0, skipTop: false)
-    /// The modifier keys the mode is told are down, and the ones it is told drop a window without snapping.
+    /// The modifier keys the mode is told are down, the ones it is told to act on, and what they do. With no
+    /// keys to act on, as each test starts, every drag snaps.
     private var heldModifiers: NSEvent.ModifierFlags = []
-    private var skipModifiers: NSEvent.ModifierFlags = .shift
+    private var keyModifiers: NSEvent.ModifierFlags = []
+    private var keyAction = ZoneKeyAction.snap
     private var saved: (snapping: Bool?, mode: String?, modifiers: Int, haptic: Bool?) = (nil, nil, 0, nil)
     private var savedRegistered: [SnapMode] = []
     private var savedActions: [CGWindowID: RectangleAction] = [:]
@@ -792,7 +802,8 @@ final class ZoneSnapModeTests: XCTestCase {
         screen = try XCTUnwrap(NSScreen.screens.first)
         gap = ZoneSnapMode.Gap(size: 0, skipTop: false)
         heldModifiers = []
-        skipModifiers = .shift
+        keyModifiers = []
+        keyAction = .snap
         saved = (Defaults.windowSnapping.enabled, Defaults.snapMode.value, Defaults.snapModifiers.value,
                  Defaults.hapticFeedbackOnSnap.enabled)
         savedRegistered = SnapModes.registered
@@ -832,7 +843,8 @@ final class ZoneSnapModeTests: XCTestCase {
         let mode = ZoneSnapMode(store: store, displays: { [unowned self] in displays ?? [self.left, self.right] },
                                 gap: { [unowned self] in self.gap }, peek: { [unowned self] in self.peek },
                                 modifiers: { [unowned self] in self.heldModifiers },
-                                skipModifiers: { [unowned self] in self.skipModifiers })
+                                keyModifiers: { [unowned self] in self.keyModifiers },
+                                keyAction: { [unowned self] in self.keyAction })
         activeMode = mode
         return mode
     }
@@ -910,12 +922,13 @@ final class ZoneSnapModeTests: XCTestCase {
     }
 
     func testSkipModifiersGiveNoTarget() {
+        (keyModifiers, keyAction) = (.shift, .dropFree)
         let mode = mode()
         let point = CGPoint(x: 300, y: 400)
         let first = mode.target(at: point, drag: drag, prior: nil)
         XCTAssertNotNil(first)
         heldModifiers = .shift
-        XCTAssertTrue(mode.isSkipHeld)
+        XCTAssertTrue(mode.dropsFree)
         XCTAssertNil(mode.target(at: point, drag: drag, prior: first), "held: the window drops where it is")
         XCTAssertNil(mode.target(at: CGPoint(x: 1500, y: 100), drag: drag, prior: nil), "on every display")
         // Caps Lock and Fn are not modifier keys that count.
@@ -926,50 +939,108 @@ final class ZoneSnapModeTests: XCTestCase {
     }
 
     func testOtherModifiersStillSnap() {
+        (keyModifiers, keyAction) = (.shift, .dropFree)
         let mode = mode()
         let point = CGPoint(x: 300, y: 400)
         for held: NSEvent.ModifierFlags in [[], [.shift, .option], [.control, .option], .command, .capsLock] {
             heldModifiers = held
-            XCTAssertFalse(mode.isSkipHeld, "\(held.rawValue)")
+            XCTAssertFalse(mode.dropsFree, "\(held.rawValue)")
             XCTAssertNotNil(mode.target(at: point, drag: drag, prior: nil), "\(held.rawValue)")
         }
-        skipModifiers = [.control, .shift]
+        keyModifiers = [.control, .shift]
         heldModifiers = .shift
         XCTAssertNotNil(mode.target(at: point, drag: drag, prior: nil), "one key of a set of two is not the set")
         heldModifiers = [.control, .shift]
         XCTAssertNil(mode.target(at: point, drag: drag, prior: nil))
     }
 
-    func testNoSkipModifiersAlwaysSnaps() {
+    func testNoKeyAlwaysSnaps() {
         let mode = mode()
-        skipModifiers = []
-        for held: NSEvent.ModifierFlags in [[], .shift, .capsLock] {
-            heldModifiers = held
-            XCTAssertFalse(mode.isSkipHeld)
-            XCTAssertNotNil(mode.target(at: CGPoint(x: 300, y: 400), drag: drag, prior: nil))
+        for action in ZoneKeyAction.allCases {
+            keyAction = action
+            for held: NSEvent.ModifierFlags in [[], .shift, .capsLock] {
+                heldModifiers = held
+                XCTAssertFalse(mode.dropsFree, "\(action) \(held.rawValue)")
+                XCTAssertNotNil(mode.target(at: CGPoint(x: 300, y: 400), drag: drag, prior: nil))
+            }
         }
     }
 
-    func testSkipModifiersComeFromTheSetting() {
-        let saved = Defaults.snapZoneSkipModifiers.value
-        defer { Defaults.snapZoneSkipModifiers.value = saved }
-        var held: NSEvent.ModifierFlags = .option
-        let mode = ZoneSnapMode(store: store, displays: { [unowned self] in [self.left] },
-                                gap: { [unowned self] in self.gap }, peek: { [unowned self] in self.peek },
-                                modifiers: { held })
-        Defaults.snapZoneSkipModifiers.value = Int(NSEvent.ModifierFlags.option.rawValue)
-        XCTAssertTrue(mode.isSkipHeld)
-        Defaults.snapZoneSkipModifiers.value = Defaults.noSkipModifiers
-        XCTAssertEqual(ZoneSnapMode.storedSkipModifiers, [])
-        XCTAssertFalse(mode.isSkipHeld)
-        held = []
-        XCTAssertFalse(mode.isSkipHeld, "no key set and no key held is not a match")
-        held = .shift
-        Defaults.snapZoneSkipModifiers.value = 131072
-        XCTAssertTrue(mode.isSkipHeld, "131072 is Shift")
-        // A stored 0 reads as unset when the app starts, so off has a value of its own.
+    /// Runs `body` with the key settings as they are when neither has been set, and puts them back.
+    private func withDefaultKeySettings(_ body: () throws -> Void) rethrows {
+        let saved = (Defaults.snapZoneModifiers.value, Defaults.snapZoneKeyAction.value)
+        defer { (Defaults.snapZoneModifiers.value, Defaults.snapZoneKeyAction.value) = saved }
+        Defaults.snapZoneModifiers.value = 131072
+        Defaults.snapZoneKeyAction.value = .snap
+        try body()
+    }
+
+    /// A mode that takes the key and its action from the settings.
+    private func modeFromSettings() -> ZoneSnapMode {
+        ZoneSnapMode(store: store, displays: { [unowned self] in [self.left] },
+                     gap: { [unowned self] in self.gap }, peek: { [unowned self] in self.peek },
+                     modifiers: { [unowned self] in self.heldModifiers })
+    }
+
+    func testPlainDragHasNoTargetByDefault() {
+        // Settings that were never stored read as Shift, and snapping while it is held.
         XCTAssertEqual(IntDefault(key: "snapZoneSkipModifiersUnsetTest", defaultValue: 131072).value, 131072)
-        XCTAssertLessThan(Defaults.noSkipModifiers, 0)
+        XCTAssertEqual(SettingsCatalog.entries.first { $0.key == "snapZoneKeyAction" }?.defaultValue.int, 0)
+        withDefaultKeySettings {
+            let mode = modeFromSettings()
+            let point = CGPoint(x: 300, y: 400)
+            XCTAssertTrue(mode.dropsFree)
+            XCTAssertNil(mode.target(at: point, drag: drag, prior: nil))
+            heldModifiers = .shift
+            XCTAssertFalse(mode.dropsFree)
+            XCTAssertNotNil(mode.target(at: point, drag: drag, prior: nil))
+        }
+    }
+
+    func testKeyAndActionComeFromTheSettings() {
+        withDefaultKeySettings {
+            let mode = modeFromSettings()
+            heldModifiers = .option
+            XCTAssertTrue(mode.dropsFree, "Shift is the key, and is not held")
+            Defaults.snapZoneModifiers.value = Int(NSEvent.ModifierFlags.option.rawValue)
+            XCTAssertFalse(mode.dropsFree)
+            Defaults.snapZoneKeyAction.value = .dropFree
+            XCTAssertTrue(mode.dropsFree)
+            heldModifiers = []
+            XCTAssertFalse(mode.dropsFree)
+            Defaults.snapZoneKeyAction.value = .snap
+            XCTAssertTrue(mode.dropsFree)
+            Defaults.snapZoneModifiers.value = Defaults.noZoneModifiers
+            XCTAssertEqual(ZoneSnapMode.storedModifiers, [])
+            XCTAssertFalse(mode.dropsFree, "no key set: every drag snaps")
+            // A stored 0 reads as unset when the app starts, so no key has a value of its own.
+            XCTAssertLessThan(Defaults.noZoneModifiers, 0)
+        }
+    }
+
+    func testSnapKeyGivesTheZone() {
+        keyModifiers = .shift
+        let mode = mode()
+        let point = CGPoint(x: 300, y: 400)
+        XCTAssertNil(mode.target(at: point, drag: drag, prior: nil))
+        for held: NSEvent.ModifierFlags in [.shift, [.shift, .capsLock, .function]] {
+            heldModifiers = held
+            XCTAssertEqual(frame(mode.target(at: point, drag: drag, prior: nil)),
+                           CGRect(x: 0, y: 0, width: 720, height: 870))
+        }
+        let first = mode.target(at: point, drag: drag, prior: nil)
+        heldModifiers = []
+        XCTAssertNil(mode.target(at: point, drag: drag, prior: first), "let go: the window drops where it is")
+    }
+
+    func testOtherModifiersDoNotSnapWithSnapKey() {
+        keyModifiers = .shift
+        let mode = mode()
+        for held: NSEvent.ModifierFlags in [[], [.shift, .option], [.control, .option], .command, .capsLock] {
+            heldModifiers = held
+            XCTAssertTrue(mode.dropsFree, "\(held.rawValue)")
+            XCTAssertNil(mode.target(at: CGPoint(x: 300, y: 400), drag: drag, prior: nil), "\(held.rawValue)")
+        }
     }
 
     func testZoneContent() throws {
@@ -1016,6 +1087,7 @@ final class ZoneSnapModeTests: XCTestCase {
     }
 
     func testZonePeekEmptyWhileSkipHeld() throws {
+        (keyModifiers, keyAction) = (.shift, .dropFree)
         let mode = mode()
         heldModifiers = .shift
         XCTAssertEqual(mode.peekContents(cursor: .zero, snapping: peekSnapping).count, 2,
@@ -1046,16 +1118,36 @@ final class ZoneSnapModeTests: XCTestCase {
         XCTAssertEqual(mode.peekContents(cursor: .zero, snapping: peekSnapping).count, 2, "the drag is over")
     }
 
+    func testZonePeekShowsOnlyWhileSnapKeyHeld() throws {
+        keyModifiers = .shift
+        let mode = mode()
+        XCTAssertEqual(mode.peekContents(cursor: .zero, snapping: peekSnapping).count, 2,
+                       "with no drag the key means nothing to the peek")
+        mode.dragBegan(drag)
+        XCTAssertEqual(presenter.shows.last?.count, 0, "a plain drag shows no zones")
+        // Shift goes down with the mouse still: the zones show at once.
+        heldModifiers = .shift
+        peek.handle(event: try flagsEvent(.maskShift))
+        XCTAssertEqual(presenter.shows.last?.map(\.content), [mode.peekContent(of: left), mode.peekContent(of: right)])
+        heldModifiers = []
+        peek.handle(event: try flagsEvent([]))
+        XCTAssertEqual(presenter.shows.last?.count, 0)
+        mode.dragEnded()
+        XCTAssertFalse(presenter.isShown)
+    }
+
     /// The active mode, on the real screen so that the mouse events and the zones agree on where things are.
     private func liveMode() -> ZoneSnapMode {
         let mode = ZoneSnapMode(store: store, gap: { [unowned self] in self.gap }, peek: { [unowned self] in self.peek },
                                 modifiers: { [unowned self] in self.heldModifiers },
-                                skipModifiers: { [unowned self] in self.skipModifiers })
+                                keyModifiers: { [unowned self] in self.keyModifiers },
+                                keyAction: { [unowned self] in self.keyAction })
         activeMode = mode
         return mode
     }
 
     func testSkipKeyUnderAStillMouseDropsTheWindowFree() throws {
+        (keyModifiers, keyAction) = (.shift, .dropFree)
         let mode = liveMode()
         SnapModes.registered = [SnapModes.rectangle, mode]
         Defaults.snapMode.value = mode.id
@@ -1099,6 +1191,67 @@ final class ZoneSnapModeTests: XCTestCase {
         manager.handle(event: shiftDown)
         manager.handle(event: try mouse(.leftMouseUp, at: inFirst))
         XCTAssertTrue(element.writes.isEmpty)
+        XCTAssertFalse(presenter.isShown)
+    }
+
+    func testSnapKeyUnderAStillMouseSnaps() throws {
+        keyModifiers = .shift
+        let mode = liveMode()
+        SnapModes.registered = [SnapModes.rectangle, mode]
+        Defaults.snapMode.value = mode.id
+        let zones = mode.zoneFrames(of: ZoneSnapMode.Display(screen))
+        let manager = Manager()
+        manager.beginNativeDrag()
+        let element = WindowElement(AXUIElementCreateSystemWide())
+        manager.windowElement = element
+        manager.windowId = .max
+        manager.initialWindowRect = element.currentFrame.offsetBy(dx: -30, dy: -20)
+        let inFirst = CGPoint(x: zones[0].midX, y: zones[0].midY).screenFlipped
+        func press(_ held: NSEvent.ModifierFlags, _ flags: CGEventFlags) throws {
+            heldModifiers = held
+            let cgEvent = try XCTUnwrap(try flagsEvent(flags).cgEvent)
+            cgEvent.location = inFirst
+            let event = try XCTUnwrap(NSEvent(cgEvent: cgEvent))
+            manager.handle(event: event)
+            peek.handle(event: event)
+        }
+
+        manager.handle(event: try mouse(.leftMouseDragged, at: inFirst))
+        XCTAssertTrue(manager.windowMoving)
+        XCTAssertNil(manager.currentSnapTarget)
+        XCTAssertNotEqual(manager.box?.realIsVisible, true, "no footprint")
+
+        try press(.shift, .maskShift)
+        XCTAssertEqual(frame(manager.currentSnapTarget), zones[0])
+        XCTAssertEqual(manager.box?.realIsVisible, true)
+        XCTAssertEqual(presenter.shows.last?.count, NSScreen.screens.count)
+
+        try press([], [])
+        XCTAssertNil(manager.currentSnapTarget)
+        XCTAssertEqual(manager.box?.realIsVisible, false)
+        XCTAssertEqual(presenter.shows.last?.count, 0)
+
+        try press(.shift, .maskShift)
+        manager.handle(event: try mouse(.leftMouseUp, at: inFirst))
+        XCTAssertEqual(element.writes, [zones[0].screenFlipped])
+        XCTAssertFalse(presenter.isShown)
+    }
+
+    func testPlainDragDropsTheWindowFree() throws {
+        keyModifiers = .shift
+        let mode = liveMode()
+        SnapModes.registered = [SnapModes.rectangle, mode]
+        Defaults.snapMode.value = mode.id
+        let manager = Manager()
+        manager.beginNativeDrag()
+        let element = WindowElement(AXUIElementCreateSystemWide())
+        manager.windowElement = element
+        manager.windowId = .max
+        manager.initialWindowRect = element.currentFrame.offsetBy(dx: -30, dy: -20)
+        let middle = CGPoint(x: screen.frame.midX, y: screen.frame.midY).screenFlipped
+        manager.handle(event: try mouse(.leftMouseDragged, at: middle))
+        manager.handle(event: try mouse(.leftMouseUp, at: middle))
+        XCTAssertTrue(element.writes.isEmpty, "the window stays where it was dropped")
         XCTAssertFalse(presenter.isShown)
     }
 

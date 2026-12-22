@@ -2,9 +2,9 @@
 
 import SwiftUI
 
-/// Zones that tile each display: a window dragged over a zone fills it when released. While a window is
-/// dragged, every zone of every display is shown in the peek. While `Defaults.snapZoneSkipModifiers` are
-/// held the drag has no target, so the window drops where it is.
+/// Zones that tile each display: a window dragged over a zone fills it when released, and every zone of every
+/// display is shown in the peek meanwhile. `Defaults.snapZoneModifiers` and `Defaults.snapZoneKeyAction` say
+/// when a drag snaps; while it does not, it has no target and shows no zones, and the window drops where it is.
 final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapModeSettingsProviding {
     static let shared = ZoneSnapMode()
 
@@ -46,7 +46,8 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
     private let peek: () -> SnapPeekDragListening
     private let editor: () -> ZoneEditing
     private let modifiers: () -> NSEvent.ModifierFlags
-    private let skipModifiers: () -> NSEvent.ModifierFlags
+    private let keyModifiers: () -> NSEvent.ModifierFlags
+    private let keyAction: () -> ZoneKeyAction
     private var dragging = false
 
     init(store: ZoneStore = .shared,
@@ -55,27 +56,31 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
          peek: @escaping () -> SnapPeekDragListening = { SnapPeekManager.shared },
          editor: @escaping () -> ZoneEditing = { ZoneEditor.shared },
          modifiers: @escaping () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags },
-         skipModifiers: @escaping () -> NSEvent.ModifierFlags = { ZoneSnapMode.storedSkipModifiers }) {
+         keyModifiers: @escaping () -> NSEvent.ModifierFlags = { ZoneSnapMode.storedModifiers },
+         keyAction: @escaping () -> ZoneKeyAction = { Defaults.snapZoneKeyAction.value }) {
         self.store = store
         self.displays = displays
         self.gap = gap
         self.peek = peek
         self.editor = editor
         self.modifiers = modifiers
-        self.skipModifiers = skipModifiers
+        self.keyModifiers = keyModifiers
+        self.keyAction = keyAction
     }
 
-    /// `Defaults.snapZoneSkipModifiers` as modifier keys; none for `Defaults.noSkipModifiers`.
-    static var storedSkipModifiers: NSEvent.ModifierFlags {
-        let stored = Defaults.snapZoneSkipModifiers.value
+    /// `Defaults.snapZoneModifiers` as modifier keys; none for `Defaults.noZoneModifiers`.
+    static var storedModifiers: NSEvent.ModifierFlags {
+        let stored = Defaults.snapZoneModifiers.value
         return stored > 0 ? NSEvent.ModifierFlags(rawValue: UInt(stored)) : []
     }
 
-    /// Whether the keys that let a window drop without snapping are held, with no other of Shift, Control,
-    /// Option and Command. Never true when no such keys are set.
-    var isSkipHeld: Bool {
-        let skip = skipModifiers().intersection(SnapPeekTrigger.relevant)
-        return !skip.isEmpty && modifiers().intersection(SnapPeekTrigger.relevant) == skip
+    /// Whether a window released now drops where it is. The keys count as held only with no other of Shift,
+    /// Control, Option and Command. Never true when no keys are set.
+    var dropsFree: Bool {
+        let keys = keyModifiers().intersection(SnapPeekTrigger.relevant)
+        guard !keys.isEmpty else { return false }
+        let held = modifiers().intersection(SnapPeekTrigger.relevant) == keys
+        return held == (keyAction() == .dropFree)
     }
 
     var editTitle: String { String(localized: "Edit Zones…") }
@@ -111,7 +116,7 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
     }
 
     func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? {
-        guard !isSkipHeld, let display = display(at: cursor),
+        guard !dropsFree, let display = display(at: cursor),
               let index = layout(of: display).zoneIndex(at: cursor, in: display.usableFrame) else { return nil }
         return SnapTarget(screen: display.screen, placement: .frame(zoneFrames(of: display)[index]))
     }
@@ -124,9 +129,9 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
         })
     }
 
-    /// Every display's zones; nothing while a drag has no target because the skip keys are held.
+    /// Every display's zones; nothing during a drag while `dropsFree`.
     func peekContents(cursor: CGPoint, snapping: SnappingManager) -> [(screen: NSScreen, content: SnapPeekContent)] {
-        if dragging, isSkipHeld { return [] }
+        if dragging, dropsFree { return [] }
         return displays().map { ($0.screen, peekContent(of: $0)) }
     }
 
@@ -141,29 +146,40 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
     }
 }
 
-/// Zone mode's part of the Snap Areas pane: the way into the editor, and the key that drops a window
-/// without snapping.
+/// Zone mode's part of the Snap Areas pane: the way into the editor, and the key held during a
+/// drag with what it does.
 struct ZoneSettingsSection: View {
     let mode: ZoneSnapMode
-    @State private var model = ZoneSkipSettingsModel()
+    @State private var model = ZoneKeySettingsModel()
 
     var body: some View {
         Section {
             Button(mode.editTitle) { mode.beginEditing() }
-            Picker("Drop without snapping while held", selection: $model.modifiers) {
+            Picker("Key while dragging", selection: $model.modifiers) {
                 ForEach(model.options) { option in
                     Text(option.name).tag(option.id)
                 }
             }
+            Picker("Holding the key", selection: $model.action) {
+                Text("Snaps to a zone").tag(ZoneKeyAction.snap)
+                Text("Drops without snapping").tag(ZoneKeyAction.dropFree)
+            }
+            .disabled(model.keyName == nil)
         } footer: {
-            Text(Self.footer(keyName: model.keyName))
+            Text(Self.footer(keyName: model.keyName, action: model.action))
         }
     }
 
-    static func footer(keyName: String?) -> String {
-        let zones = String(localized: "Each display has its own zones. Drag a window to see them, and release it over a zone to fill it.")
-        guard let keyName else { return zones }
-        return zones + " " + String(localized: "Hold \(keyName) as you drag to leave the window where you drop it.")
+    static func footer(keyName: String?, action: ZoneKeyAction) -> String {
+        let zones = String(localized: "Each display has its own zones.")
+        let snap = String(localized: "Drag a window to see them, and release it over a zone to fill it.")
+        guard let keyName else { return zones + " " + snap }
+        switch action {
+        case .snap:
+            return zones + " " + String(localized: "Hold \(keyName) as you drag a window to see them, and release it over a zone to fill it. Without \(keyName) the window stays where you drop it.")
+        case .dropFree:
+            return zones + " " + snap + " " + String(localized: "Hold \(keyName) as you drag to leave the window where you drop it.")
+        }
     }
 }
 

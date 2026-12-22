@@ -30,7 +30,7 @@ final class WindowControl {
         var perform: (ExecutionParameters) -> Void = {
             NotificationCenter.default.post(name: $0.action.notificationName, object: $0)
         }
-        /// Puts a window at a frame.
+        /// Puts a window at a frame. Called again when the window did not take the frame at first.
         var place: (AccessibilityElement, CGWindowID?, SnapTarget) -> Void = PlacementObserver.place
         var history: WindowHistory = AppDelegate.windowHistory
         /// Where `windowActionCompleted` is posted.
@@ -48,6 +48,9 @@ final class WindowControl {
     static let settleDelay: TimeInterval = 0.1
     /// How often a window that is still changing is looked at again before its frame is reported as it is.
     static let settleAttempts = 15
+    /// How often a frame is set again when the window comes to rest elsewhere. On its way to another display
+    /// a window is held to the size of the one it leaves, and takes the rest only once it has arrived.
+    static let frameRetries = 2
     /// How long a window action may take to say that it is done.
     static let actionTimeout: TimeInterval = 5
     /// How far a window may be from the requested frame, in points, and still count as placed there.
@@ -143,7 +146,7 @@ final class WindowControl {
         return Positions(snapMode: environment.activeModeId(),
                          snapModes: environment.modes().map { Positions.Mode(id: $0.id, name: $0.displayName) },
                          positions: (map?.entries ?? []).map { entry in
-                             Positions.Position(id: entry.id, name: map?.name(of: entry) ?? entry.position.name,
+                             Positions.Position(id: entry.id, name: entry.position.name,
                                                 display: entry.displayIndex,
                                                 frame: ControlFrame(entry.position.frame.screenFlipped))
                          },
@@ -254,10 +257,12 @@ final class WindowControl {
             lastBatch = []
             forEach(batch, step: { snapshot, next in
                 let history = self.environment.history
-                snapshot.element.setFrame(snapshot.frame)
-                history.lastRectangleActions[snapshot.id] = snapshot.lastAction
-                history.restoreRects[snapshot.id] = snapshot.restoreRect
-                self.settle(snapshot.element, id: snapshot.id, requested: snapshot.frame, error: nil, reply: next)
+                self.put(snapshot.element, id: snapshot.id, at: snapshot.frame,
+                         write: { snapshot.element.setFrame(snapshot.frame) }) { outcome in
+                    history.lastRectangleActions[snapshot.id] = snapshot.lastAction
+                    history.restoreRects[snapshot.id] = snapshot.restoreRect
+                    next(outcome)
+                }
             }, completion: { finish(.success(Outcomes(moves: $0))) })
         }
     }
@@ -370,8 +375,9 @@ final class WindowControl {
             run(action, of: window, on: screen, reply: reply)
         case .frame(let requested, let screen):
             startAfresh(window.id, at: frame)
-            environment.place(window.element, window.id, SnapTarget(screen: screen, placement: .frame(requested.screenFlipped)))
-            settle(window.element, id: window.id, requested: requested, error: nil, reply: reply)
+            let target = SnapTarget(screen: screen, placement: .frame(requested.screenFlipped))
+            put(window.element, id: window.id, at: requested,
+                write: { self.environment.place(window.element, window.id, target) }, reply: reply)
         }
     }
 
@@ -411,6 +417,16 @@ final class WindowControl {
                                                 windowId: window.id, source: .newWindow, preservesFocus: true,
                                                 completion: { finish(isMade ? nil : .notApplied) },
                                                 cancellation: { finish(.interrupted) }))
+    }
+
+    /// Calls `write`, which sets the frame of `element` to `frame`, until the window has it or `retries` are used up.
+    private func put(_ element: AccessibilityElement, id: CGWindowID, at frame: CGRect, retries: Int = frameRetries,
+                     write: @escaping () -> Void, reply: @escaping (Outcome) -> Void) {
+        write()
+        settle(element, id: id, requested: frame, error: nil) { outcome in
+            guard outcome.status == .adjusted, retries > 0 else { return reply(outcome) }
+            self.put(element, id: id, at: frame, retries: retries - 1, write: write, reply: reply)
+        }
     }
 
     /// Waits until the window keeps its frame, then reports it.

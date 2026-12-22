@@ -200,6 +200,7 @@ final class WindowControlTests: XCTestCase {
         XCTAssertEqual(positions.positions.map(\.id), ["0/left", "0/right"])
         XCTAssertEqual(positions.positions.first?.frame, ControlFrame(ObserverFixture.left.screenFlipped))
         XCTAssertEqual(positions.positions.first?.display, 0)
+        XCTAssertEqual(positions.positions.first?.name, "left", "the display is told by its number alone, which counts from 0")
         XCTAssertTrue(positions.actions.contains("leftHalf"))
         XCTAssertTrue(positions.actions.contains("restore"))
         for action in ["tileAll", "stackAll", "reverseAll", "cycleStackedWindows", "leftTodo"] {
@@ -289,6 +290,25 @@ final class WindowControlTests: XCTestCase {
         XCTAssertEqual(outcome.frame?.width, 900)
         XCTAssertEqual(outcome.requestedFrame?.width, 300)
         XCTAssertNil(outcome.error)
+    }
+
+    /// As on the way to a taller display: the size is held to that of the display the window leaves.
+    func testAFrameAndItsUndoAreSetAgainWhenTheSizeIsHeldAtFirst() throws {
+        let control = control(), window = element(0)
+        func holdTheNextWrite() {
+            window.accepts = { frame in
+                window.accepts = { $0 }
+                return CGRect(origin: frame.origin, size: CGSize(width: frame.width, height: frame.height - 200))
+            }
+        }
+        let target = CGRect(x: 0, y: 50, width: 800, height: 600)
+        holdTheNextWrite()
+        XCTAssertEqual(try move(control, .init(windowId: 1, frame: ControlFrame(target))).first?.status, .placed)
+        XCTAssertEqual(window.current, target)
+        holdTheNextWrite()
+        XCTAssertEqual(try undo(control).first?.status, .placed)
+        XCTAssertEqual(window.current, first)
+        XCTAssertNil(history.lastRectangleActions[1])
     }
 
     func testAWindowThatIsStillMovingIsReportedAtRest() throws {

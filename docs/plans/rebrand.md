@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#13](https://github.com/tomlin256/Rectangle/issues/13).
 
-Status: approved 2026-12-22, all five steps; in progress.
+Status: done 2026-12-22; released as v2.0.6.3.
 
 **Goal:** the app, its repository and its cask present themselves as Zectangle everywhere, in every language, and a
 merge from upstream stays as easy as it is now.
@@ -101,3 +101,12 @@ and 15 from it as well, so upstream's `AppIcon.appiconset`, which the build does
 
 **Step 4** landed. The repository is `tomlin256/zectangle`, with `own-build` as its default branch, and the v2.0.6.2
 download answers at its old address. The caveat about the app's windows went with the other names.
+
+**Step 5** landed: v2.0.6.3 is released, its cask is published, and this Mac was upgraded through Homebrew. It kept
+its Accessibility grant.
+
+- `sync` ran under the new name and merged four upstream commits. They brought two settings, which the settings
+  editor's test found missing from its catalog; they are listed there now.
+- Checked on the installed app through macOS: the Finder icon down to 16 points, the menu bar image in light and dark,
+  and the looked-up text in eight languages.
+- Not checked: the open windows and menus on screen, and the icon on macOS 14 and 15.

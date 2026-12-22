@@ -17,6 +17,10 @@ Commands:
     install  Quits a running Zectangle, replaces <applications>/Zectangle.app with the build and opens it. The
              first time, it also brings over the settings and learned data of an installed Rectangle and moves
              Rectangle.app to the Trash.
+    release  On a clean, pushed own-build that is not released yet: builds the next version (upstream's and a
+             counter, such as 2.0.6.1), publishes it as a GitHub Release of the fork and publishes its cask.
+    cask     Publishes the cask of a version that is released already (--version), as `release` does last; for
+             when that part of a release failed. It changes nothing when the tap has that cask.
     sync     On a clean own-build: brings the fork's main up to rxhanson/Rectangle's with gh repo sync, fetches
              origin and merges origin/main. A conflict stops it with the merge left in progress.
 
@@ -25,6 +29,7 @@ developer directory selected with xcode-select is never changed.
 """
 
 import argparse
+import hashlib
 import os
 import plistlib
 import re
@@ -52,6 +57,69 @@ DEFAULT_APPLICATIONS = Path("/Applications")
 FORK_REPO = "tomlin256/Rectangle"
 BUILD_BRANCH = "own-build"
 UPSTREAM_REF = "origin/main"
+PUBLISHED_REF = f"origin/{BUILD_BRANCH}"
+TAP = "tomlin256/tap"
+TAP_REMOTE = "git@github.com:tomlin256/homebrew-tap.git"
+CASK_TOKEN = "zectangle"
+CASK_FILE = Path("Casks") / f"{CASK_TOKEN}.rb"
+MINIMUM_MACOS = "14.0"
+
+# {version} and {sha256} are filled in by cask_text; #{{version}} is Homebrew's own.
+CASK_TEMPLATE = """\
+cask "zectangle" do
+  version "{version}"
+  sha256 "{sha256}"
+
+  url "https://github.com/tomlin256/Rectangle/releases/download/v#{{version}}/Zectangle-#{{version}}.zip"
+  name "Zectangle"
+  desc "Window manager with snap zones, forked from Rectangle"
+  homepage "https://github.com/tomlin256/Rectangle"
+
+  depends_on arch: :arm64
+  depends_on macos: :sonoma
+
+  app "Zectangle.app"
+
+  uninstall quit: "io.github.tomlin256.zectangle"
+
+  zap trash: [
+    "~/Library/Application Support/io.github.tomlin256.zectangle",
+    "~/Library/Caches/io.github.tomlin256.zectangle",
+    "~/Library/HTTPStorages/io.github.tomlin256.zectangle",
+    "~/Library/Preferences/io.github.tomlin256.zectangle.plist",
+  ]
+
+  caveats <<~EOS
+    Zectangle is a fork of Rectangle by Ryan Hanson, which is based on Spectacle.
+    It is not affiliated with or supported by either. Its windows still say Rectangle.
+
+    It is self-signed, not notarized, so macOS blocks its first open.
+    To open it anyway, try to open it once, then allow it under Open Anyway in
+    System Settings > Privacy & Security. Then give it the Accessibility
+    permission it asks for.
+
+    Do not run it at the same time as Rectangle: both would move your windows.
+    It is tested on macOS 27 only.
+  EOS
+end
+"""
+
+RELEASE_NOTES = """\
+Zectangle {version}, built from this fork at {commit}. It carries every change of Rectangle {upstream} and the \
+fork's own.
+
+Install it on an Apple Silicon Mac with `brew install --cask tomlin256/tap/zectangle`.
+
+It is self-signed, not notarized, so macOS blocks its first open: allow it under Open Anyway in \
+System Settings > Privacy & Security.
+
+Zectangle is a fork of [Rectangle](https://github.com/rxhanson/Rectangle) by Ryan Hanson, which is based on \
+Spectacle by Eric Czarny. It is not affiliated with or supported by either.
+"""
+
+# What a signature made with a certificate from Apple holds: the certificate's name, which names its owner.
+APPLE_CERTIFICATE_NAMES = (b"Apple Development:", b"Apple Distribution:", b"Developer ID Application:",
+                           b"Mac Developer:")
 
 # What the About panel shows below the version, from Credits.html in the app's resources.
 CREDITS_HTML = """<!DOCTYPE html>
@@ -124,7 +192,14 @@ def xcodebuild_path(environ):
 
 
 def sign_identity(environ):
-    """RECTANGLE_SIGN_IDENTITY, checked against the keychain; '-' means ad hoc and needs no keychain entry.
+    """The value of RECTANGLE_SIGN_IDENTITY, checked by find_identity."""
+    return find_identity(environ)[0]
+
+
+def find_identity(environ):
+    """RECTANGLE_SIGN_IDENTITY and the name of its certificate, checked against the keychain.
+
+    '-' means ad hoc and needs no keychain entry.
 
     A self-signed certificate is accepted: codesign signs with it although macOS does not trust it. One that
     macOS reports any other fault in, such as having expired, is refused with that fault named.
@@ -136,13 +211,13 @@ def sign_identity(environ):
             "`security find-identity -p codesigning` lists, such as "
             f"export {SIGN_IDENTITY_VAR}='{DISPLAY_NAME}'.")
     if identity == AD_HOC_IDENTITY:
-        return identity
+        return identity, AD_HOC_IDENTITY
     listing = run(["security", "find-identity", "-p", "codesigning"], environ, "listing signing identities")
     fault = None
     for sha1, name, status in IDENTITY_LINE.findall(listing):
         if identity in (sha1, name):
             if status in ("", UNTRUSTED):
-                return identity
+                return identity, name
             fault = status
     if fault:
         raise OwnBuildError(f"{SIGN_IDENTITY_VAR}={identity!r} cannot sign: the keychain reports {fault}")
@@ -403,10 +478,158 @@ def sync(environ, repo=REPO_ROOT):
     return f"merged {new} commit(s) of {UPSTREAM_REF} into {BUILD_BRANCH}"
 
 
+def check_releasable(environ, repo):
+    """Refuse a release from anything but a clean own-build that is pushed and not released yet."""
+    branch = git(repo, ["rev-parse", "--abbrev-ref", "HEAD"], environ, "reading the current branch")
+    if branch != BUILD_BRANCH:
+        raise OwnBuildError(f"{repo} is on {branch!r}: a release is made from {BUILD_BRANCH!r} only")
+    dirty = git(repo, ["status", "--porcelain"], environ, "reading the work tree's status")
+    if dirty:
+        raise OwnBuildError(f"{repo} has uncommitted changes; commit them first:\n{dirty}")
+    git(repo, ["fetch", "origin", "--tags"], environ, "git fetch origin --tags")
+    head = git(repo, ["rev-parse", "HEAD"], environ, "reading HEAD")
+    if head != git(repo, ["rev-parse", PUBLISHED_REF], environ, f"reading {PUBLISHED_REF}"):
+        raise OwnBuildError(f"HEAD is not {PUBLISHED_REF}: push or pull {BUILD_BRANCH} first")
+    released = git(repo, ["tag", "--points-at", "HEAD", "--list", "v*"], environ, "listing the tags of HEAD")
+    if released:
+        raise OwnBuildError(f"HEAD is already released as {released}")
+    return head
+
+
+def check_release_identity(environ):
+    """Refuse a signature that would differ at each release, or would publish an email address."""
+    _, name = find_identity(environ)
+    if name == AD_HOC_IDENTITY:
+        raise OwnBuildError(f"{SIGN_IDENTITY_VAR}=- signs ad hoc: every upgrade would lose the Accessibility grant")
+    if "@" in name:
+        raise OwnBuildError(f"the certificate {SIGN_IDENTITY_VAR} names holds an email address, which every copy "
+                            "of the app would carry")
+
+
+def upstream_version(repo):
+    """The one MARKETING_VERSION in the Xcode project."""
+    project = repo / "Rectangle.xcodeproj" / "project.pbxproj"
+    try:
+        found = set(re.findall(r"MARKETING_VERSION = ([0-9.]+);", project.read_text(encoding="utf-8")))
+    except OSError as error:
+        raise OwnBuildError(f"cannot read {project}: {error}") from error
+    if len(found) != 1:
+        raise OwnBuildError(f"{project} should hold one MARKETING_VERSION, and holds {sorted(found)}")
+    return found.pop()
+
+
+def next_version(environ, repo, upstream):
+    """upstream with the counter after the highest that is tagged for it, from 1."""
+    tags = git(repo, ["tag", "--list", f"v{upstream}.*"], environ, "listing the release tags").splitlines()
+    pattern = re.compile(rf"v{re.escape(upstream)}\.(\d+)")
+    counters = [int(match[1]) for match in map(pattern.fullmatch, tags) if match]
+    return f"{upstream}.{max(counters, default=0) + 1}"
+
+
+def check_publishable(app):
+    """Refuse an app that names a certificate from Apple anywhere, or needs a macOS the cask does not ask for."""
+    for path in sorted(app.rglob("*")):
+        if path.is_file() and not path.is_symlink():
+            content = path.read_bytes()
+            for name in APPLE_CERTIFICATE_NAMES:
+                if name in content:
+                    raise OwnBuildError(f"{path} holds an {name.decode()} certificate's name, and with it its owner's")
+    minimum = read_info(app).get("LSMinimumSystemVersion")
+    if minimum != MINIMUM_MACOS:
+        raise OwnBuildError(f"the app needs macOS {minimum}, and the cask says {MINIMUM_MACOS}: change MINIMUM_MACOS "
+                            "and the cask's depends_on")
+
+
+def archive_name(version):
+    return f"{DISPLAY_NAME}-{version}.zip"
+
+
+def cask_text(version, archive):
+    """The cask of version, with the checksum of the file archive."""
+    return CASK_TEMPLATE.format(version=version, sha256=hashlib.sha256(Path(archive).read_bytes()).hexdigest())
+
+
+def check_cask(environ, text, online):
+    """Run Homebrew's style and strict audit on the cask text, in Homebrew's own copy of the tap.
+
+    That copy is left as it was. online also has Homebrew download the released archive.
+    """
+    environ = {**environ, "HOMEBREW_NO_AUTO_UPDATE": "1"}
+    tap = Path(run(["brew", "--repo", TAP], environ, f"locating {TAP}").strip())
+    if not tap.is_dir():
+        run(["brew", "tap", TAP], environ, f"brew tap {TAP}")
+    path = tap / CASK_FILE
+    before = path.read_bytes() if path.exists() else None
+    name = f"{TAP}/{CASK_TOKEN}"
+    try:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        run(["brew", "trust", "--cask", name], environ, f"brew trust {name}")
+        run(["brew", "style", name], environ, "brew style")
+        run(["brew", "audit", "--cask", "--strict", *(["--online"] if online else []), name], environ, "brew audit")
+    finally:
+        if before is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(before)
+
+
+def publish_cask(environ, version, tap_remote=TAP_REMOTE):
+    """Write, check and push the cask of a released version; return what happened.
+
+    The checksum is of the archive downloaded from the release, which is what Homebrew downloads.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        name = archive_name(version)
+        run(["gh", "release", "download", f"v{version}", "-R", FORK_REPO, "--pattern", name, "--dir", folder], environ,
+            f"downloading {name} from the release")
+        text = cask_text(version, Path(folder) / name)
+        tap = Path(folder) / "tap"
+        run(["git", "clone", "--quiet", "--depth", "1", tap_remote, tap], environ, f"cloning {tap_remote}")
+        path = tap / CASK_FILE
+        if path.exists() and path.read_text(encoding="utf-8") == text:
+            return f"the tap already has {CASK_TOKEN} {version}"
+        check_cask(environ, text, online=True)
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        git(tap, ["add", CASK_FILE], environ, "git add in the tap")
+        git(tap, ["commit", "--quiet", "-m", f"{CASK_TOKEN} {version}"], environ, "git commit in the tap")
+        git(tap, ["push", "--quiet", "origin", "HEAD"], environ, "pushing the tap")
+    return f"published {CASK_TOKEN} {version} in {TAP}"
+
+
+def release(environ, repo=REPO_ROOT, tap_remote=TAP_REMOTE):
+    """Build the next version, publish it as a GitHub Release and publish its cask; return what happened.
+
+    Everything that can be checked is checked before the release is made. When the cask fails after that,
+    the error says how to publish it alone.
+    """
+    check_release_identity(environ)
+    commit = check_releasable(environ, repo)
+    upstream = upstream_version(repo)
+    version = next_version(environ, repo, upstream)
+    app = build(environ, repo_root=repo, version=version)
+    check_publishable(app)
+    archive = app.parent / archive_name(version)
+    archive.unlink(missing_ok=True)
+    run(["ditto", "-c", "-k", "--keepParent", app, archive], environ, f"archiving {app}")
+    check_cask(environ, cask_text(version, archive), online=False)
+    notes = RELEASE_NOTES.format(version=version, commit=commit, upstream=upstream)
+    run(["gh", "release", "create", f"v{version}", archive, "-R", FORK_REPO, "--target", commit,
+         "--title", f"{DISPLAY_NAME} {version}", "--notes", notes], environ, f"creating the release v{version}")
+    try:
+        published = publish_cask(environ, version, tap_remote)
+    except OwnBuildError as error:
+        raise OwnBuildError(f"v{version} is released, but its cask is not published: {error}\nOnce that is fixed: "
+                            f"own_build.py cask --version {version}") from error
+    return f"released v{version}\n{published}"
+
+
 def main(argv=None, environ=None):
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "build", "install", "sync"])
+    parser.add_argument("command", choices=["check", "build", "install", "release", "cask", "sync"])
+    parser.add_argument("--version", help="cask: the released version to publish the cask of, such as 2.0.6.1")
     parser.add_argument("--app", type=Path, default=REPO_ROOT / RELEASE_DERIVED_DATA / BUILT_APP,
                         help="install: the app to install (default: the one `build` makes)")
     parser.add_argument("--applications", type=Path, default=DEFAULT_APPLICATIONS,
@@ -424,6 +647,12 @@ def main(argv=None, environ=None):
                     print(done)
 
             print(install(environ, args.app, args.applications, before_opening=bring_over))
+        elif args.command == "release":
+            print(release(environ))
+        elif args.command == "cask":
+            if not args.version:
+                raise OwnBuildError("name the released version with --version, such as --version 2.0.6.1")
+            print(publish_cask(environ, args.version))
         elif args.command == "sync":
             print(sync(environ))
     except OwnBuildError as error:

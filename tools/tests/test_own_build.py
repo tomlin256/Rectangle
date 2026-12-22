@@ -89,6 +89,7 @@ def make_fake_xcode(dev_dir, log, version_text="Xcode 99.0\nBuild version 99A1",
         "<key>CFBundleName</key><string>Rectangle</string>\n"
         "<key>CFBundleShortVersionString</key><string>2.0.6</string>\n"
         "<key>CFBundleVersion</key><string>113</string>\n"
+        "<key>LSMinimumSystemVersion</key><string>14.0</string>\n"
         "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key>"
         "<array><string>rectangle</string></array></dict></array>\n"
         "<key>CFBundleExecutable</key><string>Rectangle</string>\n"
@@ -476,6 +477,212 @@ class ReplaceRectangleTest(ToolTestCase):
             self.replace()
         self.assertTrue(self.rectangle.exists())
         self.assertEqual(own_build.read_defaults(self.new_id, self.environ()), {})
+
+
+class ReleaseTest(ToolTestCase):
+    """A bare origin and a checkout of the fork, and a bare tap with its clone, all real git.
+
+    The fake gh keeps a release's archive in a folder and tags origin, the fake brew logs what it is asked and
+    reads the cask it is asked about, and codesign is the real one, signing ad hoc for "Zectangle".
+    """
+
+    def setUp(self):
+        super().setUp()
+        make_fake_xcode(self.dev_dir, self.xcode_log)
+        self.repo, self.origin = self.root / "fork", self.root / "origin.git"
+        self.tap, self.brew_tap = self.root / "tap.git", self.root / "brew-tap"
+        self.released, self.audited = self.root / "released", self.root / "audited.rb"
+        self.released.mkdir()
+        self.set_security("Zectangle")
+        # /usr/bin/git runs the git of the Xcode at DEVELOPER_DIR, which is a fake one here.
+        write_executable(self.bin / "git", '#!/bin/sh\nexec /usr/bin/env -u DEVELOPER_DIR /usr/bin/git "$@"\n')
+        write_executable(self.bin / "codesign",
+                         '#!/bin/sh\nfor a in "$@"; do shift; [ "$a" = Zectangle ] && a=-; set -- "$@" "$a"; done\n'
+                         'exec /usr/bin/codesign "$@"\n')
+        write_executable(self.bin / "gh",
+                         "#!/bin/sh\n"
+                         f'printf "gh" >> "{self.commands_log}"\n'
+                         f'for a in "$@"; do printf " %s" "$(printf "%s" "$a" | tr "\\n" " ")" >> '
+                         f'"{self.commands_log}"; done\n'
+                         f'echo >> "{self.commands_log}"\n'
+                         'case "$2" in\n'
+                         f'create) cp "$4" "{self.released}/" && git -C "{self.origin}" tag "$3" "$8";;\n'
+                         f'download) cp "{self.released}/$7" "$9/";;\n'
+                         "esac\n")
+        self.set_brew()
+        self.git(self.root, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        self.git(self.root, "init", "-q", "-b", "own-build", str(self.repo))
+        self.git(self.repo, "remote", "add", "origin", str(self.origin))
+        project = self.repo / "Rectangle.xcodeproj" / "project.pbxproj"
+        project.parent.mkdir()
+        project.write_text("MARKETING_VERSION = 2.0.6;\nMARKETING_VERSION = 2.0.6;\n")
+        (self.repo / "LICENSE").write_text("licence\n")
+        (self.repo / ".gitignore").write_text("build/\n")
+        self.commit(self.repo, "fork: first")
+        self.git(self.repo, "push", "-q", "-u", "origin", "own-build")
+        seed = self.root / "seed"
+        self.git(self.root, "init", "-q", "-b", "main", str(seed))
+        (seed / "Casks").mkdir()
+        (seed / "Casks" / "other.rb").write_text("another cask\n")
+        self.commit(seed, "tap: first")
+        self.git(self.root, "clone", "-q", "--bare", str(seed), str(self.tap))
+        self.git(self.root, "clone", "-q", str(self.tap), str(self.brew_tap))
+
+    def environ(self, **extra):
+        return super().environ(**{
+            "RECTANGLE_SIGN_IDENTITY": "Zectangle", "HOME": str(self.root),
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid", **extra})
+
+    def set_security(self, name):
+        write_executable(self.bin / "security",
+                         f"#!/bin/sh\necho '  1) 0123456789ABCDEF0123456789ABCDEF01234567 \"{name}\"'\n")
+
+    def set_brew(self, failing=""):
+        """A fake brew; failing is the arguments, as one string, that make it fail."""
+        write_executable(self.bin / "brew",
+                         f'#!/bin/sh\necho "brew $*" >> "{self.commands_log}"\n'
+                         f'[ "$1" = "--repo" ] && echo "{self.brew_tap}"\n'
+                         f'[ "$1" = "audit" ] && cp "{self.brew_tap}/Casks/zectangle.rb" "{self.audited}"\n'
+                         f'if [ "$*" = "{failing}" ]; then echo "brew says no" >&2; exit 1; fi\nexit 0\n')
+
+    def git(self, cwd, *args):
+        result = subprocess.run(["git", "-C", str(cwd), *args], env=self.environ(), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def commit(self, repo, message):
+        self.git(repo, "add", ".")
+        self.git(repo, "commit", "-q", "-m", message)
+
+    def release(self, **extra):
+        return own_build.release(self.environ(**extra), self.repo, str(self.tap))
+
+    def tap_cask(self):
+        return self.git(self.tap, "show", "main:Casks/zectangle.rb")
+
+    def assert_nothing_published(self):
+        self.assertEqual(list(self.released.iterdir()), [])
+        self.assertEqual(self.git(self.origin, "tag"), "")
+        self.assertEqual(self.git(self.tap, "rev-list", "--count", "main"), "1")
+
+    def assert_refused(self, pattern, **extra):
+        with self.assertRaisesRegex(own_build.OwnBuildError, pattern):
+            self.release(**extra)
+        self.assert_nothing_published()
+
+    def test_a_release_publishes_the_archive_and_then_its_cask(self):
+        head = self.git(self.repo, "rev-parse", "HEAD")
+        self.assertIn("released v2.0.6.1", self.release())
+        archive = self.released / "Zectangle-2.0.6.1.zip"
+        self.assertEqual(self.git(self.origin, "rev-parse", "v2.0.6.1"), head)
+        checksum = subprocess.run(["shasum", "-a", "256", str(archive)], check=True, capture_output=True,
+                                  text=True).stdout.split()[0]
+        cask = self.tap_cask()
+        self.assertTrue(cask.startswith(f'cask "zectangle" do\n  version "2.0.6.1"\n  sha256 "{checksum}"\n'))
+        self.assertIn('releases/download/v#{version}/Zectangle-#{version}.zip"', cask)
+        self.assertEqual(self.audited.read_text().strip(), cask)
+        self.assertEqual(self.git(self.tap, "diff", "--name-only", "main~1", "main"), "Casks/zectangle.rb")
+        self.assertEqual(self.git(self.tap, "log", "-1", "--format=%s", "main"), "zectangle 2.0.6.1")
+        self.assertEqual(self.git(self.brew_tap, "status", "--porcelain"), "")
+        unpacked = self.root / "unpacked"
+        subprocess.run(["ditto", "-x", "-k", str(archive), str(unpacked)], check=True)
+        info = own_build.read_info(unpacked / "Zectangle.app")
+        self.assertEqual(info["CFBundleShortVersionString"], "2.0.6.1")
+        self.assertEqual(subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict",
+                                         str(unpacked / "Zectangle.app")], capture_output=True).returncode, 0)
+
+    def test_every_gh_call_names_the_fork(self):
+        self.release()
+        calls = [line for line in self.commands() if line.startswith("gh ")]
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertIn(" -R tomlin256/Rectangle ", call)
+
+    def test_the_archive_is_audited_before_the_release_and_the_download_after_it(self):
+        self.release()
+        steps = [line.split(" -R ")[0] for line in self.commands() if "audit" in line or "create" in line]
+        self.assertEqual(steps[0], "brew audit --cask --strict tomlin256/tap/zectangle")
+        self.assertTrue(steps[1].startswith("gh release create v2.0.6.1 "))
+        self.assertEqual(steps[2], "brew audit --cask --strict --online tomlin256/tap/zectangle")
+
+    def test_the_next_release_counts_on_from_the_highest_and_one_commit_is_released_once(self):
+        self.release()
+        with self.assertRaisesRegex(own_build.OwnBuildError, "already released as v2.0.6.1"):
+            self.release()
+        self.git(self.origin, "tag", "v2.0.6.9", "own-build")
+        self.git(self.origin, "tag", "v2.0.5.30", "own-build")
+        (self.repo / "more.txt").write_text("more\n")
+        self.commit(self.repo, "fork: second")
+        self.git(self.repo, "push", "-q")
+        self.assertIn("released v2.0.6.10", self.release())
+        self.assertIn('version "2.0.6.10"', self.tap_cask())
+
+    def test_refused_on_another_branch(self):
+        self.git(self.repo, "switch", "-q", "-c", "topic")
+        self.assert_refused("is on 'topic'")
+
+    def test_refused_with_uncommitted_changes(self):
+        (self.repo / "stray.txt").write_text("x")
+        self.assert_refused("uncommitted changes.*\n.*stray.txt")
+
+    def test_refused_when_not_pushed(self):
+        (self.repo / "more.txt").write_text("more\n")
+        self.commit(self.repo, "fork: second")
+        self.assert_refused("HEAD is not origin/own-build")
+
+    def test_refused_with_an_ad_hoc_signature(self):
+        self.assert_refused("signs ad hoc", RECTANGLE_SIGN_IDENTITY="-")
+
+    def test_refused_when_the_certificate_names_an_email_even_if_chosen_by_hash(self):
+        self.set_security("Apple Development: someone@example.invalid (ABC)")
+        self.assert_refused("holds an email address",
+                            RECTANGLE_SIGN_IDENTITY="0123456789ABCDEF0123456789ABCDEF01234567")
+
+    def test_an_app_that_holds_an_apple_certificates_name_is_refused(self):
+        app = make_app(self.root / "Zectangle.app")
+        (app / "Contents" / "MacOS" / "helper").write_bytes(b"\0\0Apple Development: x\0")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "helper holds an Apple Development: certificate's name"):
+            own_build.check_publishable(app)
+
+    def test_an_app_that_needs_another_macos_is_refused(self):
+        app = make_app(self.root / "Zectangle.app")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "the app needs macOS None, and the cask says 14.0"):
+            own_build.check_publishable(app)
+
+    def test_nothing_is_published_when_the_first_audit_fails(self):
+        self.set_brew(failing="audit --cask --strict tomlin256/tap/zectangle")
+        self.assert_refused("brew audit failed.*brew says no")
+        self.assertEqual(self.git(self.brew_tap, "status", "--porcelain"), "")
+
+    def test_a_failed_online_audit_leaves_the_tap_alone_and_the_cask_can_be_published_later(self):
+        self.set_brew(failing="audit --cask --strict --online tomlin256/tap/zectangle")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "v2.0.6.1 is released, but.*\n.*cask --version 2.0.6.1"):
+            self.release()
+        self.assertEqual(self.git(self.tap, "rev-list", "--count", "main"), "1")
+        self.set_brew()
+        self.assertEqual(own_build.publish_cask(self.environ(), "2.0.6.1", str(self.tap)),
+                         "published zectangle 2.0.6.1 in tomlin256/tap")
+        self.assertIn('version "2.0.6.1"', self.tap_cask())
+
+    def test_publishing_the_same_cask_again_changes_nothing(self):
+        self.release()
+        self.assertEqual(own_build.publish_cask(self.environ(), "2.0.6.1", str(self.tap)),
+                         "the tap already has zectangle 2.0.6.1")
+        self.assertEqual(self.git(self.tap, "rev-list", "--count", "main"), "2")
+
+    def test_homebrews_own_copy_of_an_earlier_cask_is_restored(self):
+        earlier = self.brew_tap / "Casks" / "zectangle.rb"
+        earlier.write_text("the earlier cask\n")
+        self.release()
+        self.assertEqual(earlier.read_text(), "the earlier cask\n")
+
+    def test_the_cask_command_needs_a_version(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(own_build.main(["cask"], environ=self.environ()), 2)
+        self.assertIn("--version", stderr.getvalue())
 
 
 class SyncTest(unittest.TestCase):

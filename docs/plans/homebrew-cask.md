@@ -106,4 +106,14 @@ Filled in as the steps land.
 - The first real install stopped before changing anything: AppleScript does not compile a script that names an app
   macOS has never seen, which a fake `osascript` cannot show. The tool now asks `lsappinfo` whether the app runs
   before it sends a quit, and tests use the real `lsappinfo` and `osacompile` for this.
-- Still to check by hand: the Accessibility grant given once, and kept by a rebuild and reinstall.
+- The Accessibility grant, given once by hand, was kept by a build with another code hash and by the one after it:
+  `zectangle://` moved the same window to the left, to the right and back under each.
+
+### Steps 4 and 5 (2026-12-22)
+
+- Landed as one commit, since `release` ends by publishing the cask. A `cask --version` command publishes a cask
+  alone, for when that part of a release fails after the release is made.
+- `release` chooses the counter itself, one above the highest tag of upstream's version, and refuses a commit that is
+  released already. It runs Homebrew's audit twice: before the release on the local archive, and after it with
+  `--online` on the archive as downloaded.
+- 60 tool tests. Homebrew's own style and strict audit pass the cask.

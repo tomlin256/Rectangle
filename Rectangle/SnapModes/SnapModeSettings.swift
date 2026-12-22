@@ -136,7 +136,7 @@ struct SnapModeExtraSections: View {
             }
             .disabled(!model.enabled)
         }
-        AutoRectangleSection()
+        AutoRectangleSection(usesSnapAreas: model.usesSnapAreas)
     }
 }
 

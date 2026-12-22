@@ -1,5 +1,6 @@
 /// SnapZoneEditorTests.swift
 
+import SwiftUI
 import XCTest
 @testable import Rectangle
 
@@ -909,6 +910,49 @@ final class SnapPeekSettingsModelTests: XCTestCase {
         Defaults.snapMode.value = "from-another-build"
         center.post(name: .configImported, object: nil)
         XCTAssertTrue(model.usesSnapAreas, "the Rectangle mode runs for an id this build does not have")
+    }
+
+    func testAutoZonesFooterSpeaksOfDragsOnlyWithSnapAreas() {
+        let areas = AutoRectangleSection.footer(usesSnapAreas: true)
+        let zones = AutoRectangleSection.footer(usesSnapAreas: false)
+        XCTAssertTrue(areas.contains("while a window is dragged toward it"))
+        XCTAssertFalse(zones.contains("dragged"))
+        for footer in [areas, zones] {
+            XCTAssertTrue(footer.contains("Ask offers that position for a new window"))
+            XCTAssertTrue(footer.hasSuffix("What is learned stays on this Mac."))
+        }
+    }
+
+    /// Lays the pane out in each mode, as an open window does when the picker changes.
+    func testSwitchingModesKeepsTheHiddenSettings() {
+        restoreSnapAreaSettingsAfterTest()
+        Defaults.snapBeforeReachingEdges.value = 35
+        Defaults.cornerSnapAreaBelowMenuBar.enabled = false
+        Defaults.cornerSnapAreaSize.value = 45
+        let areas: [Directional: SnapAreaConfig] = [.t: SnapAreaConfig(action: .leftHalf), .l: SnapAreaConfig(compound: .thirds)]
+        Defaults.landscapeSnapAreas.typedValue = areas
+        Defaults.portraitSnapAreas.typedValue = areas
+
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 2000), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: SnapAreaSettingsView())
+        window.contentView = host
+        for mode in ["rectangle", "zones", "rectangle"] {
+            Defaults.snapMode.value = mode
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date())
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(Defaults.snapBeforeReachingEdges.value, 35, mode)
+            XCTAssertFalse(Defaults.cornerSnapAreaBelowMenuBar.enabled, mode)
+            XCTAssertEqual(Defaults.cornerSnapAreaSize.value, 45, mode)
+            for stored in [Defaults.landscapeSnapAreas.typedValue, Defaults.portraitSnapAreas.typedValue] {
+                XCTAssertEqual(stored?.count, 2, mode)
+                XCTAssertEqual(stored?[.t]?.action, .leftHalf, mode)
+                XCTAssertEqual(stored?[.l]?.compound, .thirds, mode)
+            }
+        }
+        window.close()
     }
 
     func testActiveModeFollowsTheSetting() {

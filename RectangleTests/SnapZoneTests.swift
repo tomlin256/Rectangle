@@ -3,6 +3,26 @@
 import XCTest
 @testable import Rectangle
 
+extension XCTestCase {
+    /// Puts back the settings that only the snap areas read once the test is over. The areas are restored as
+    /// stored too: setting `typedValue` to nil stores "null", which other tests take for areas of the user's.
+    func restoreSnapAreaSettingsAfterTest() {
+        let edges = Defaults.snapBeforeReachingEdges.value
+        let belowMenuBar = Defaults.cornerSnapAreaBelowMenuBar.enabled
+        let cornerSize = Defaults.cornerSnapAreaSize.value
+        let areas = [Defaults.landscapeSnapAreas, Defaults.portraitSnapAreas].map { ($0, $0.typedValue, $0.value) }
+        addTeardownBlock {
+            Defaults.snapBeforeReachingEdges.value = edges
+            Defaults.cornerSnapAreaBelowMenuBar.enabled = belowMenuBar
+            Defaults.cornerSnapAreaSize.value = cornerSize
+            for (setting, typed, stored) in areas {
+                setting.typedValue = typed
+                setting.value = stored
+            }
+        }
+    }
+}
+
 final class ZoneLayoutTests: XCTestCase {
 
     private func zone(_ minX: Int, _ minY: Int, _ maxX: Int, _ maxY: Int) -> Zone {
@@ -880,16 +900,7 @@ final class ZoneSnapModeTests: XCTestCase {
 
     /// The Snap Areas pane hides these settings in Zone mode, so none of them may change a target.
     func testSnapAreaSettingsLeaveTheZoneTargetsAlone() {
-        let saved = (Defaults.snapBeforeReachingEdges.value, Defaults.cornerSnapAreaBelowMenuBar.enabled,
-                     Defaults.cornerSnapAreaSize.value, Defaults.landscapeSnapAreas.typedValue,
-                     Defaults.portraitSnapAreas.typedValue)
-        defer {
-            Defaults.snapBeforeReachingEdges.value = saved.0
-            Defaults.cornerSnapAreaBelowMenuBar.enabled = saved.1
-            Defaults.cornerSnapAreaSize.value = saved.2
-            Defaults.landscapeSnapAreas.typedValue = saved.3
-            Defaults.portraitSnapAreas.typedValue = saved.4
-        }
+        restoreSnapAreaSettingsAfterTest()
         let mode = mode()
         // Corners, edges, just inside the edges, below the menu bar, and the middle, on both displays.
         let points = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 899), CGPoint(x: 15, y: 860), CGPoint(x: 720, y: 899),

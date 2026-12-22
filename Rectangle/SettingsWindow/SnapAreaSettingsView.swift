@@ -218,16 +218,12 @@ final class SnapAreaViewModel {
 
 struct SnapAreaSettingsView: View {
     @State private var viewModel = SnapAreaViewModel()
-    @State private var modeModel = SnapPeekSettingsModel()
 
-    private var landscapeHeaderTitle: String {
-        viewModel.isPortraitConnected ? String(localized: "Landscape Snap Areas") : String(localized: "Snap Areas")
-    }
-    
     var body: some View {
         Form {
             SnapModeSection()
             SnapModeExtraSections()
+                .environment(viewModel)
 
             // General Toggles
             Section {
@@ -258,35 +254,8 @@ struct SnapAreaSettingsView: View {
                     }
                 }
                 
-                if modeModel.usesSnapAreas {
-                    Toggle("Snap before reaching screen edges", isOn: $viewModel.snapBeforeReachingEdges)
-                }
-
                 if viewModel.showMissionControlDragging {
                     Toggle("Prevent Mission Control from triggering while dragging", isOn: $viewModel.preventMissionControlDragging)
-                }
-            }
-            if modeModel.usesSnapAreas {
-                CornerSnapSection()
-
-                // Landscape Inline Section
-                Section {
-                    SnapAreaGridView(viewModel: viewModel, orientation: .landscape)
-                } header: {
-                    Label(landscapeHeaderTitle, systemImage: "rectangle.inset.filled")
-                        .font(.headline)
-                }
-            
-                // Portrait Inline Section (Wrapped in Group for proper Form structural updates)
-                Group {
-                    if viewModel.isPortraitConnected {
-                        Section {
-                            SnapAreaGridView(viewModel: viewModel, orientation: .portrait)
-                        } header: {
-                            Label("Portrait Snap Areas", systemImage: "rectangle.portrait.inset.filled")
-                                .font(.headline)
-                        }
-                    }
                 }
             }
         }
@@ -296,9 +265,6 @@ struct SnapAreaSettingsView: View {
         .animation(.easeInOut(duration: 0.2), value: viewModel.footprintBlur)
         .animation(.easeInOut(duration: 0.2), value: viewModel.isPortraitConnected)
         .onChange(of: viewModel.reduceTransparency) { _, _ in
-            Notification.Name.snapAreaSettingsNeedsResize.post()
-        }
-        .onChange(of: modeModel.usesSnapAreas) { _, _ in
             Notification.Name.snapAreaSettingsNeedsResize.post()
         }
         .onChange(of: viewModel.isPortraitConnected) { oldValue, isConnected in

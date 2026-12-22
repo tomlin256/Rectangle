@@ -139,9 +139,8 @@ final class AutoRectangleSettingsModel {
 
 /// The Auto-Zones section of the Snap Areas pane.
 struct AutoRectangleSection: View {
-    /// Whether the active mode snaps from the areas along the screen's edges. Only in such a mode does a drag
-    /// get the learned position offered, which the footer then mentions.
-    let usesSnapAreas: Bool
+    /// Whether the active mode's drags are offered learned positions, which the footer then says.
+    let offersInDrags: Bool
     @State private var model = AutoRectangleSettingsModel()
 
     var body: some View {
@@ -180,13 +179,13 @@ struct AutoRectangleSection: View {
                 Text(transferProblem).foregroundStyle(.red)
             }
         } footer: {
-            Text(Self.footer(usesSnapAreas: usesSnapAreas))
+            Text(Self.footer(offersInDrags: offersInDrags))
         }
         .onAppear { model.refresh() }
     }
 
-    static func footer(usesSnapAreas: Bool) -> String {
-        usesSnapAreas
+    static func footer(offersInDrags: Bool) -> String {
+        offersInDrags
             ? String(localized: "Learns where each application's windows come to rest. Ask offers that position for a new window, Always puts the window there, and both offer it while a window is dragged toward it. What is learned stays on this Mac.")
             : String(localized: "Learns where each application's windows come to rest. Ask offers that position for a new window, and Always puts the window there. What is learned stays on this Mac.")
     }

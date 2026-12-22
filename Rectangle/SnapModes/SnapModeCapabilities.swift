@@ -18,13 +18,13 @@ protocol SnapModeDroppingFree: SnapMode {
     var dropsFree: Bool { get }
 }
 
-/// A snap mode that snaps from the areas along the screen's edges and corners. The settings that only those
-/// areas read are shown in the Snap Areas pane while such a mode is active.
-protocol SnapModeUsingSnapAreas: SnapMode {}
-
-extension RectangleSnapMode: SnapModeUsingSnapAreas {}
-
-/// A snap mode with settings of its own to show in the Snap Areas pane while it is the active mode.
+/// A snap mode with settings of its own. The Snap Areas pane shows them while it is the active mode, and
+/// otherwise knows nothing of what a mode's settings are.
 protocol SnapModeSettingsProviding: SnapMode {
+    /// The mode's sections of the pane's form. The pane's `SnapAreaViewModel` is in their environment.
     func settingsSection() -> AnyView
+
+    /// Whether a drag in this mode can be offered the position learned for its window, which the text under
+    /// the Auto-Zones setting then mentions.
+    var offersLearnedPositionInDrags: Bool { get }
 }

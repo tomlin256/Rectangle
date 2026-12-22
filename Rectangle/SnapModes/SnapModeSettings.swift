@@ -57,11 +57,11 @@ final class SnapPeekSettingsModel {
     /// The id of the active snap mode, kept current as the settings change.
     private(set) var activeModeId: String
 
-    /// Whether the mode that runs for `activeModeId` snaps from the areas along the screen's edges. True for
-    /// an id no registered mode has, for which the Rectangle mode runs.
-    var usesSnapAreas: Bool {
-        (SnapModes.mode(withId: activeModeId) ?? SnapModes.rectangle) is SnapModeUsingSnapAreas
-    }
+    /// The mode that runs for `activeModeId`: the Rectangle mode for an id no registered mode has.
+    var activeMode: SnapMode { SnapModes.mode(withId: activeModeId) ?? SnapModes.rectangle }
+
+    /// The active mode as the source of its own settings; nil when it has none.
+    var settingsProvider: SnapModeSettingsProviding? { activeMode as? SnapModeSettingsProviding }
 
     /// The offered modifier sets, followed by the stored one when it is none of them.
     var modifierOptions: [ModifierOption] {
@@ -120,7 +120,7 @@ struct SnapModeExtraSections: View {
     @State private var model = SnapPeekSettingsModel()
 
     var body: some View {
-        if let provider = SnapModes.mode(withId: model.activeModeId) as? SnapModeSettingsProviding {
+        if let provider = model.settingsProvider {
             provider.settingsSection()
         }
         Section {
@@ -136,7 +136,10 @@ struct SnapModeExtraSections: View {
             }
             .disabled(!model.enabled)
         }
-        AutoRectangleSection(usesSnapAreas: model.usesSnapAreas)
+        .onChange(of: model.activeModeId) { _, _ in
+            Notification.Name.snapAreaSettingsNeedsResize.post()
+        }
+        AutoRectangleSection(offersInDrags: model.settingsProvider?.offersLearnedPositionInDrags ?? false)
     }
 }
 

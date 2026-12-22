@@ -90,6 +90,9 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
         editor().begin()
     }
 
+    /// A drag here has a zone for its target or drops free, so it never gets an offer.
+    var offersLearnedPositionInDrags: Bool { false }
+
     func settingsSection() -> AnyView {
         AnyView(ZoneSettingsSection(mode: self))
     }

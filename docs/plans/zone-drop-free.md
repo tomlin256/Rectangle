@@ -2,8 +2,7 @@
 
 Closes [tomlin256/Rectangle#11](https://github.com/tomlin256/Rectangle/issues/11).
 
-Status: approved 2026-12-21; steps 1 to 4 implemented and the own build installed 2026-12-21. The check by hand
-in step 5 is still to do, and the issue stays open until it is.
+Status: approved 2026-12-21; implemented and installed 2026-12-21; checked by hand 2026-12-22; closed.
 
 ## Goal
 
@@ -83,6 +82,4 @@ Each step ends with the gate in `CLAUDE.md` passing, then a checkpoint commit an
 - Deviations, each noted where it applies above: no key is stored as -1, not 0; step 3 hands the manager a drag
   event made from the key event, and moves no upstream code.
 - The own build is installed and running with the Zones mode active.
-- Left to do: step 5's check by hand, which needs a person at the keyboard and mouse. Drag with and without
-  Shift on each display; press and release Shift with the mouse still; Escape still cancels; pick another key
-  and None in the Snap Areas settings; the Rectangle mode is unchanged.
+- Step 5: checked by hand on the installed build on 2026-12-22, and it works.

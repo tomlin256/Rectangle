@@ -95,3 +95,6 @@ Made on 2026-12-22:
 - Vietnamese also translated the name as the shape, in one sentence.
 - Added: the log window's title, and `InternetAccessPolicy.plist` is left out, since it lists upstream's connections
   and this build makes none.
+
+**Step 3** landed. The icon is `Rectangle/AppIcon.icon`, one layer for each zone. Xcode makes the images for macOS 14
+and 15 from it as well, so upstream's `AppIcon.appiconset`, which the build does not use, is left as it is.

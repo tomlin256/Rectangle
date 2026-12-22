@@ -261,6 +261,8 @@ struct SnapAreaSettingsView: View {
                 }
             }
             
+            CornerSnapSection()
+
             // Landscape Inline Section
             Section {
                 SnapAreaGridView(viewModel: viewModel, orientation: .landscape)

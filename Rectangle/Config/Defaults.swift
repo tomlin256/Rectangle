@@ -112,6 +112,9 @@ class Defaults {
     static let applyGapsToMaximize = OptionalBoolDefault(key: "applyGapsToMaximize")
     static let applyGapsToMaximizeHeight = OptionalBoolDefault(key: "applyGapsToMaximizeHeight")
     static let cornerSnapAreaSize = FloatDefault(key: "cornerSnapAreaSize", defaultValue: 20)
+    /// When on, the top corner snap areas reach down past the menu bar by its height, so a drag released
+    /// just below the menu bar reaches them.
+    static let cornerSnapAreaBelowMenuBar = BoolDefault(key: "cornerSnapAreaBelowMenuBar", defaultValue: true)
     static let shortEdgeSnapAreaSize = FloatDefault(key: "shortEdgeSnapAreaSize", defaultValue: 145)
     static let cascadeAllDeltaSize = FloatDefault(key: "cascadeAllDeltaSize", defaultValue: 30)
     static let sixthsSnapArea = OptionalBoolDefault(key: "sixthsSnapArea")
@@ -237,6 +240,7 @@ class Defaults {
         applyGapsToMaximize,
         applyGapsToMaximizeHeight,
         cornerSnapAreaSize,
+        cornerSnapAreaBelowMenuBar,
         shortEdgeSnapAreaSize,
         cascadeAllDeltaSize,
         sixthsSnapArea,

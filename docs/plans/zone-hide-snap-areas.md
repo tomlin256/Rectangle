@@ -1,6 +1,6 @@
 # Zones: hide the Snap Areas options that do nothing in that mode
 
-Closes [tomlin256/zectangle#19](https://github.com/tomlin256/zectangle/issues/19). Status: approved 2026-12-22, in progress.
+Closes [tomlin256/zectangle#19](https://github.com/tomlin256/zectangle/issues/19). Status: approved 2026-12-22, implemented and installed; the check by hand is open.
 
 **Goal:** with Zones chosen, Settings > Snap Areas shows only options that change what Zones does. I checked every option in the pane against the code that reads it.
 
@@ -39,3 +39,11 @@ Step 1 starts by copying this plan to `docs/plans/zone-hide-snap-areas.md`, link
 - **Layout is not unit tested:** the tests cover what decides visibility; step 3 covers the pane itself.
 - **Assumption:** hide rather than grey out, as the issue asks. The tab keeps the name "Snap Areas", since the mode picker lives there.
 - **Found nearby, not in this plan:** the check for a clash with macOS's own top-edge tiling looks at the top snap area even in Zones. I would open a separate `priority: low` bug for it.
+
+## Outcome
+
+- Steps 1 and 2 are done as planned, with the full gate passed: 1220 app tests (the same 3 skipped as before), 72 tool tests, the build and the helper's tests.
+- The new tests restore the snap areas as stored, not only as read: writing nil stores "null", which made `testBandsFromLiveDetectionMatchDefaults` skip.
+- Step 3 was checked in the test host, not in the installed app, which the screen tools could not reach. A temporary test drew the pane in Snap Areas, Zones and Snap Areas again, with a landscape and a portrait display connected. Only the options listed above disappeared, the first and last pictures were identical, and the settings window went from 1321 to 888 points high and back.
+- Open: the same switch by hand in the installed app. Not checked: a Mac with no portrait display.
+- The tiling check found nearby is [tomlin256/zectangle#20](https://github.com/tomlin256/zectangle/issues/20).

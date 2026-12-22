@@ -7,13 +7,14 @@
 # full license information.
 # =============================================================================
 
-"""Build, sign and install this fork's own build of Rectangle.
+"""Build, sign and install Zectangle, this fork's own build of Rectangle.
 
 Commands:
     check    Xcode is present at DEVELOPER_DIR and RECTANGLE_SIGN_IDENTITY is in the keychain.
-    build    The Release build with OWN_BUILD into build/release-macos-arm64, signed with
-             RECTANGLE_SIGN_IDENTITY and verified.
-    install  Quits a running Rectangle, replaces <applications>/Rectangle.app with the build and opens it.
+    build    The Release build with OWN_BUILD, made into build/release-macos-arm64/Own/Zectangle.app: this fork's
+             name, bundle identifier, URL scheme, credits and licences, signed with RECTANGLE_SIGN_IDENTITY and
+             verified.
+    install  Quits a running Zectangle, replaces <applications>/Zectangle.app with the build and opens it.
     sync     On a clean own-build: brings the fork's main up to rxhanson/Rectangle's with gh repo sync, fetches
              origin and merges origin/main. A conflict stops it with the merge left in progress.
 
@@ -24,25 +25,47 @@ developer directory selected with xcode-select is never changed.
 import argparse
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 DEFAULT_DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
+STRIP = Path("Toolchains") / "XcodeDefault.xctoolchain" / "usr" / "bin" / "strip"
 SIGN_IDENTITY_VAR = "RECTANGLE_SIGN_IDENTITY"
 AD_HOC_IDENTITY = "-"
-BUNDLE_ID = "com.knollsoft.Rectangle"
-APP_NAME = "Rectangle.app"
+DISPLAY_NAME = "Zectangle"
+BUNDLE_ID = "io.github.tomlin256.zectangle"
+URL_SCHEME = "zectangle"
+APP_NAME = f"{DISPLAY_NAME}.app"
+UPSTREAM_BUNDLE_ID = "com.knollsoft.Rectangle"
+UPSTREAM_APP_NAME = "Rectangle.app"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RELEASE_DERIVED_DATA = Path("build") / "release-macos-arm64"
-BUILT_APP = Path("Build") / "Products" / "Release" / APP_NAME
+XCODE_APP = Path("Build") / "Products" / "Release" / UPSTREAM_APP_NAME
+BUILT_APP = Path("Own") / APP_NAME
 DEFAULT_APPLICATIONS = Path("/Applications")
 FORK_REPO = "tomlin256/Rectangle"
 BUILD_BRANCH = "own-build"
 UPSTREAM_REF = "origin/main"
 
-# Quits the installed Rectangle if it runs, and waits up to 10 s for it to go.
+# What the About panel shows below the version, from Credits.html in the app's resources.
+CREDITS_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font: 11px -apple-system; text-align: center">
+<p>Zectangle is a fork of <a href="https://github.com/rxhanson/Rectangle">Rectangle</a> by Ryan Hanson, which is
+based on Spectacle by Eric Czarny. It is not affiliated with or supported by either.</p>
+<p><a href="https://github.com/tomlin256/Rectangle">github.com/tomlin256/Rectangle</a></p>
+</body></html>
+"""
+
+# A certificate with no Apple team identifier cannot satisfy library validation, which the hardened runtime
+# enforces, so without this entitlement dyld refuses the embedded Sparkle.framework and the app does not start.
+ENTITLEMENTS = {"com.apple.security.cs.disable-library-validation": True}
+
+# Quits the installed Zectangle if it runs, and waits up to 10 s for it to go.
 QUIT_SCRIPT = f"""
 if application id "{BUNDLE_ID}" is running then
     tell application id "{BUNDLE_ID}" to quit
@@ -50,9 +73,14 @@ if application id "{BUNDLE_ID}" is running then
         if application id "{BUNDLE_ID}" is not running then exit repeat
         delay 0.1
     end repeat
-    if application id "{BUNDLE_ID}" is running then error "Rectangle did not quit within 10 s"
+    if application id "{BUNDLE_ID}" is running then error "Zectangle did not quit within 10 s"
 end if
 """
+
+
+# One identity of `security find-identity`: its SHA-1 hash, its name and, when macOS finds a fault, the fault.
+IDENTITY_LINE = re.compile(r'^\s*\d+\) ([0-9A-F]{40}) "(.*)"(?: \((\w+)\))?\s*$', re.MULTILINE)
+UNTRUSTED = "CSSMERR_TP_NOT_TRUSTED"
 
 
 class OwnBuildError(Exception):
@@ -95,26 +123,31 @@ def xcodebuild_path(environ):
 
 
 def sign_identity(environ):
-    """RECTANGLE_SIGN_IDENTITY, checked against the keychain; '-' means ad hoc and needs no keychain entry."""
+    """RECTANGLE_SIGN_IDENTITY, checked against the keychain; '-' means ad hoc and needs no keychain entry.
+
+    A self-signed certificate is accepted: codesign signs with it although macOS does not trust it. One that
+    macOS reports any other fault in, such as having expired, is refused with that fault named.
+    """
     identity = environ.get(SIGN_IDENTITY_VAR, "")
     if not identity:
         raise OwnBuildError(
             f"{SIGN_IDENTITY_VAR} is not set. Set it to the name or SHA-1 hash of a code-signing identity that "
-            "`security find-identity -v -p codesigning` lists, such as "
-            f"export {SIGN_IDENTITY_VAR}='Apple Development: Your Name (ABCDE12345)'.")
+            "`security find-identity -p codesigning` lists, such as "
+            f"export {SIGN_IDENTITY_VAR}='{DISPLAY_NAME}'.")
     if identity == AD_HOC_IDENTITY:
         return identity
-    listing = run(["security", "find-identity", "-v", "-p", "codesigning"], environ, "listing signing identities")
-    for line in listing.splitlines():
-        parts = line.strip().split(" ", 2)
-        if len(parts) == 3 and parts[0].endswith(")"):
-            sha1, name = parts[1], parts[2].strip('"')
-            if identity in (sha1, name):
+    listing = run(["security", "find-identity", "-p", "codesigning"], environ, "listing signing identities")
+    fault = None
+    for sha1, name, status in IDENTITY_LINE.findall(listing):
+        if identity in (sha1, name):
+            if status in ("", UNTRUSTED):
                 return identity
+            fault = status
+    if fault:
+        raise OwnBuildError(f"{SIGN_IDENTITY_VAR}={identity!r} cannot sign: the keychain reports {fault}")
     raise OwnBuildError(
-        f"{SIGN_IDENTITY_VAR}={identity!r} is not a valid code-signing identity in the keychain "
-        "(`security find-identity -v -p codesigning`). Make an Apple Development certificate in Xcode "
-        f"(Settings, Accounts, Manage Certificates), or set {SIGN_IDENTITY_VAR} to one that is listed.")
+        f"{SIGN_IDENTITY_VAR}={identity!r} is not a code-signing identity in the keychain. Set "
+        f"{SIGN_IDENTITY_VAR} to one that `security find-identity -p codesigning` lists.")
 
 
 def check(environ):
@@ -144,39 +177,107 @@ def verify_signature(app, environ):
     run(["codesign", "--verify", "--deep", "--strict", app], environ, f"verifying the signature of {app}")
 
 
-def build(environ, repo_root=REPO_ROOT):
-    """Build Release with OWN_BUILD, sign it with RECTANGLE_SIGN_IDENTITY and verify it; return the app's path."""
-    identity = sign_identity(environ)
-    xcodebuild = xcodebuild_path(environ)
-    run(xcodebuild_release_args(xcodebuild, repo_root), xcode_env(environ), "the Release build")
-    app = repo_root / RELEASE_DERIVED_DATA / BUILT_APP
-    if not app.is_dir():
-        raise OwnBuildError(f"the Release build succeeded but made no {app}")
-    run(["codesign", "--force", "--deep", "--options", "runtime", "--sign", identity, app], environ,
-        f"signing {app} with {SIGN_IDENTITY_VAR}={identity}")
-    verify_signature(app, environ)
-    return app
-
-
-def bundle_identifier(app):
+def read_info(app):
+    """The app's Info.plist as a dictionary, or OwnBuildError naming the file that cannot be read."""
     info = app / "Contents" / "Info.plist"
     try:
         with info.open("rb") as file:
-            return plistlib.load(file).get("CFBundleIdentifier")
+            return plistlib.load(file)
     except (OSError, plistlib.InvalidFileException) as error:
         raise OwnBuildError(f"cannot read {info}: {error}") from error
 
 
-def install(environ, app, applications=DEFAULT_APPLICATIONS):
-    """Replace <applications>/Rectangle.app with app and open it.
+def stamp_identity(app, version=None):
+    """Give app this fork's name, bundle identifier and URL scheme, and version when one is given.
 
-    Refuses an app whose bundle identifier is not com.knollsoft.Rectangle or whose signature fails
+    CFBundleVersion stays upstream's: the app compares it to choose what to migrate and what config it accepts.
+    """
+    info = read_info(app)
+    info["CFBundleIdentifier"] = BUNDLE_ID
+    info["CFBundleName"] = DISPLAY_NAME
+    info["CFBundleDisplayName"] = DISPLAY_NAME
+    info["CFBundleURLTypes"] = [{"CFBundleURLName": BUNDLE_ID, "CFBundleURLSchemes": [URL_SCHEME]}]
+    if version is not None:
+        info["CFBundleShortVersionString"] = version
+    with (app / "Contents" / "Info.plist").open("wb") as file:
+        plistlib.dump(info, file)
+
+
+def add_notices(app, repo_root):
+    """Put the About panel's credits and the licences of Rectangle and its packages into the app's resources."""
+    resources = app / "Contents" / "Resources"
+    licences = resources / "Licenses"
+    licences.mkdir(parents=True, exist_ok=True)
+    checkouts = repo_root / RELEASE_DERIVED_DATA / "SourcePackages" / "checkouts"
+    for name, source in (("Rectangle", repo_root / "LICENSE"),
+                         ("Sparkle", checkouts / "Sparkle" / "LICENSE"),
+                         ("MASShortcut", checkouts / "MASShortcut" / "LICENSE")):
+        try:
+            shutil.copyfile(source, licences / f"{name}.txt")
+        except OSError as error:
+            raise OwnBuildError(f"cannot copy {name}'s licence into the app: {error}") from error
+    (resources / "Credits.html").write_text(CREDITS_HTML, encoding="utf-8")
+
+
+def strip_symbols(app, environ):
+    """Strip debug and local symbols from the app's executable; they hold this checkout's absolute paths.
+
+    The symbols for reading a crash log stay in the Rectangle.app.dSYM beside Xcode's product.
+    """
+    executable = app / "Contents" / "MacOS" / read_info(app)["CFBundleExecutable"]
+    run([developer_dir(environ) / STRIP, "-S", "-x", executable], xcode_env(environ), f"stripping {executable}")
+
+
+def sign(app, identity, environ):
+    """Sign app and all it contains with the hardened runtime; the app alone gets ENTITLEMENTS."""
+    what = f"signing {app} with {SIGN_IDENTITY_VAR}={identity}"
+    command = ["codesign", "--force", "--options", "runtime", "--sign", identity]
+    run([*command, "--deep", app], environ, what)
+    with tempfile.TemporaryDirectory() as folder:
+        entitlements = Path(folder) / "entitlements.plist"
+        entitlements.write_bytes(plistlib.dumps(ENTITLEMENTS))
+        run([*command, "--entitlements", entitlements, app], environ, what)
+
+
+def build(environ, repo_root=REPO_ROOT, version=None):
+    """Build Release with OWN_BUILD and make Zectangle.app of it, signed and verified; return the app's path.
+
+    version is what the app shows as its version; without one it shows upstream's.
+
+    Xcode's own product is deleted first so that it links the app afresh. codesign writes a signature over the
+    one before it and leaves what is longer in the file, certificate names included, so a product that was ever
+    signed with another certificate would carry that certificate's name into this app.
+    """
+    identity = sign_identity(environ)
+    xcodebuild = xcodebuild_path(environ)
+    made = repo_root / RELEASE_DERIVED_DATA / XCODE_APP
+    if made.exists():
+        shutil.rmtree(made)
+    run(xcodebuild_release_args(xcodebuild, repo_root), xcode_env(environ), "the Release build")
+    if not made.is_dir():
+        raise OwnBuildError(f"the Release build succeeded but made no {made}")
+    app = repo_root / RELEASE_DERIVED_DATA / BUILT_APP
+    if app.exists():
+        shutil.rmtree(app)
+    run(["ditto", made, app], environ, f"copying {made} to {app}")
+    stamp_identity(app, version)
+    add_notices(app, repo_root)
+    strip_symbols(app, environ)
+    sign(app, identity, environ)
+    verify_signature(app, environ)
+    return app
+
+
+def install(environ, app, applications=DEFAULT_APPLICATIONS):
+    """Replace <applications>/Zectangle.app with app and open it.
+
+    Refuses an app whose bundle identifier is not io.github.tomlin256.zectangle or whose signature fails
     `codesign --verify --deep --strict`. The installed app is left as it was until the copy is complete.
     """
     app = Path(app)
     if not app.is_dir():
         raise OwnBuildError(f"no app to install at {app}: run `own_build.py build` first")
-    found = bundle_identifier(app)
+    found = read_info(app).get("CFBundleIdentifier")
     if found != BUNDLE_ID:
         raise OwnBuildError(f"refusing {app}: its bundle identifier is {found!r}, not {BUNDLE_ID!r}")
     verify_signature(app, environ)
@@ -194,7 +295,7 @@ def install(environ, app, applications=DEFAULT_APPLICATIONS):
         shutil.rmtree(staged, ignore_errors=True)
         raise
 
-    run(["osascript", "-e", QUIT_SCRIPT], environ, "quitting the running Rectangle")
+    run(["osascript", "-e", QUIT_SCRIPT], environ, "quitting the running Zectangle")
     if target.exists():
         target.rename(retired)
     try:

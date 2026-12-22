@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#12](https://github.com/tomlin256/Rectangle/issues/12).
 
-Status: proposed 2026-12-22; the build work waits for approval.
+Status: approved 2026-12-22; in progress.
 
 **Goal:** `brew install --cask tomlin256/tap/zectangle` installs this fork under its own name, `brew upgrade`
 updates it, and one local command publishes a release.
@@ -56,8 +56,8 @@ Each code step ends with the full gate, a checkpoint commit and a push.
    identifier once, leaves the originals, and retires `Rectangle.app`. Tests: settings copied, a second run
    overwrites nothing, a failed copy leaves the old app in place. Done when your settings are intact and a rebuild
    keeps the grant.
-4. **`release` command.** It refuses a dirty or unpushed `own-build`, an existing tag, an ad hoc identity, or a
-   certificate name containing `@`. It then builds, zips, creates the GitHub Release and writes the cask using the
+4. **`release` command.** It refuses a dirty or unpushed `own-build`, an existing tag, an ad hoc identity, a
+   certificate name containing `@`, or a built app that holds an Apple certificate's name. It then builds, zips, creates the GitHub Release and writes the cask using the
    checksum of the downloaded zip. Tests: each refusal, exact cask text, and nothing published after a failure,
    using a fake `gh` and real git and `codesign`.
 5. **Tap publishing.** `release` runs `brew style` and `brew audit --cask --strict --online`, then commits the cask
@@ -86,3 +86,15 @@ Each code step ends with the full gate, a checkpoint commit and a push.
 ## Outcome
 
 Filled in as the steps land.
+
+### Step 2 (2026-12-22)
+
+- `build` makes `build/release-macos-arm64/Own/Zectangle.app` from Xcode's product: stamped, with credits and
+  licences, signed with a self-signed certificate that expires in December 2036. Its designated requirement is the
+  bundle identifier and the certificate's hash. No Swift file needed an edit: the app does not check the scheme of
+  the URLs it is given.
+- Found on the way: the first build signed this way still held the earlier certificate's name, email address
+  included, in every binary. The tool had signed Xcode's product in place, `codesign` leaves the longer signature's
+  tail in the file, and Xcode does not relink an unchanged app. `build` now deletes Xcode's product first, and
+  `release` (step 4) refuses an app that holds an Apple certificate's name.
+- `build` strips the executable, whose debug symbols held this checkout's paths; it goes from 14.5 MB to 6.8 MB.

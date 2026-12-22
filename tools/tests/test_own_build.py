@@ -44,7 +44,7 @@ def make_app(app, bundle_id=own_build.BUNDLE_ID, marker="new"):
     shutil.copy("/usr/bin/true", macos / "Rectangle")
     with (app / "Contents" / "Info.plist").open("wb") as file:
         plistlib.dump({"CFBundleIdentifier": bundle_id, "CFBundleExecutable": "Rectangle",
-                       "CFBundlePackageType": "APPL", "CFBundleName": "Rectangle"}, file)
+                       "CFBundlePackageType": "APPL", "CFBundleName": "Zectangle"}, file)
     resources = app / "Contents" / "Resources"
     resources.mkdir(exist_ok=True)
     (resources / "marker.txt").write_text(marker)
@@ -56,8 +56,10 @@ def ad_hoc_sign(app):
 
 
 def make_fake_xcode(dev_dir, log, version_text="Xcode 99.0\nBuild version 99A1", exit_status=0):
-    """A developer directory whose xcodebuild logs its arguments and, for `build`, writes the Release app
-    under -derivedDataPath, as the real one does."""
+    """A developer directory whose xcodebuild logs its arguments and, for `build`, writes the Release app and the
+    packages' checkouts under -derivedDataPath, as the real one does. Its strip runs the real one."""
+    write_executable(dev_dir / own_build.STRIP,
+                     '#!/bin/sh\nexec /usr/bin/env -u DEVELOPER_DIR /usr/bin/strip "$@"\n')
     write_executable(
         dev_dir / "usr" / "bin" / "xcodebuild",
         "#!/bin/sh\n"
@@ -74,11 +76,20 @@ def make_fake_xcode(dev_dir, log, version_text="Xcode 99.0\nBuild version 99A1",
         'app="$dd/Build/Products/Release/Rectangle.app"\n'
         'mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"\n'
         'cp /usr/bin/true "$app/Contents/MacOS/Rectangle"\n'
+        'for package in Sparkle MASShortcut; do\n'
+        '  mkdir -p "$dd/SourcePackages/checkouts/$package"\n'
+        '  echo "the $package licence" > "$dd/SourcePackages/checkouts/$package/LICENSE"\n'
+        "done\n"
         'cat > "$app/Contents/Info.plist" <<EOF\n'
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
         '<plist version="1.0"><dict>\n'
-        f"<key>CFBundleIdentifier</key><string>{own_build.BUNDLE_ID}</string>\n"
+        f"<key>CFBundleIdentifier</key><string>{own_build.UPSTREAM_BUNDLE_ID}</string>\n"
+        "<key>CFBundleName</key><string>Rectangle</string>\n"
+        "<key>CFBundleShortVersionString</key><string>2.0.6</string>\n"
+        "<key>CFBundleVersion</key><string>113</string>\n"
+        "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key>"
+        "<array><string>rectangle</string></array></dict></array>\n"
         "<key>CFBundleExecutable</key><string>Rectangle</string>\n"
         "<key>CFBundlePackageType</key><string>APPL</string>\n"
         "</dict></plist>\n"
@@ -145,7 +156,7 @@ class CheckTest(ToolTestCase):
 
     def test_check_stops_when_the_identity_is_not_in_the_keychain(self):
         make_fake_xcode(self.dev_dir, self.xcode_log)
-        with self.assertRaisesRegex(own_build.OwnBuildError, "'No Such Identity 7f3a' is not a valid"):
+        with self.assertRaisesRegex(own_build.OwnBuildError, "'No Such Identity 7f3a' is not a code-signing identity"):
             own_build.check(self.environ(RECTANGLE_SIGN_IDENTITY="No Such Identity 7f3a"))
 
     def test_identity_is_found_by_name_or_hash_in_the_security_listing(self):
@@ -157,6 +168,17 @@ class CheckTest(ToolTestCase):
             self.assertEqual(own_build.sign_identity(self.environ(RECTANGLE_SIGN_IDENTITY=identity)), identity)
         with self.assertRaises(own_build.OwnBuildError):
             own_build.sign_identity(self.environ(RECTANGLE_SIGN_IDENTITY="Apple Development"))
+
+    def test_an_untrusted_self_signed_identity_is_accepted_and_an_expired_one_refused(self):
+        write_executable(self.bin / "security",
+                         "#!/bin/sh\n"
+                         "echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 \"Zectangle\" "
+                         "(CSSMERR_TP_NOT_TRUSTED)'\n"
+                         "echo '  2) 89ABCDEF0123456789ABCDEF0123456789ABCDEF \"Old\" (CSSMERR_TP_CERT_EXPIRED)'\n"
+                         "echo '     2 identities found'\n")
+        self.assertEqual(own_build.sign_identity(self.environ(RECTANGLE_SIGN_IDENTITY="Zectangle")), "Zectangle")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "'Old' cannot sign.*CSSMERR_TP_CERT_EXPIRED"):
+            own_build.sign_identity(self.environ(RECTANGLE_SIGN_IDENTITY="Old"))
 
     def test_developer_dir_defaults_to_the_app_store_xcode(self):
         self.assertEqual(own_build.developer_dir({}), Path("/Applications/Xcode.app/Contents/Developer"))
@@ -182,17 +204,77 @@ class BuildTest(ToolTestCase):
         super().setUp()
         self.repo = self.root / "repo"
         self.repo.mkdir()
+        (self.repo / "LICENSE").write_text("Rectangle's licence\n")
         make_fake_xcode(self.dev_dir, self.xcode_log)
 
     def test_build_yields_a_bundle_that_codesign_signs_and_verifies(self):
         app = own_build.build(self.environ(), repo_root=self.repo)
-        self.assertEqual(app, self.repo / "build" / "release-macos-arm64" / "Build" / "Products" / "Release"
-                         / "Rectangle.app")
+        self.assertEqual(app, self.repo / "build" / "release-macos-arm64" / "Own" / "Zectangle.app")
         verify = subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], capture_output=True)
         self.assertEqual(verify.returncode, 0, verify.stderr)
         details = subprocess.run(["codesign", "-dv", str(app)], capture_output=True, text=True).stderr
         self.assertIn("Signature=adhoc", details)
         self.assertIn("runtime", details)
+
+    def test_build_gives_the_app_this_forks_identity_and_keeps_upstreams_versions(self):
+        info = own_build.read_info(own_build.build(self.environ(), repo_root=self.repo))
+        self.assertEqual(info["CFBundleIdentifier"], "io.github.tomlin256.zectangle")
+        self.assertEqual(info["CFBundleName"], "Zectangle")
+        self.assertEqual(info["CFBundleDisplayName"], "Zectangle")
+        self.assertEqual([t["CFBundleURLSchemes"] for t in info["CFBundleURLTypes"]], [["zectangle"]])
+        self.assertEqual(info["CFBundleShortVersionString"], "2.0.6")
+        self.assertEqual(info["CFBundleVersion"], "113")
+
+    def test_build_shows_the_version_it_is_given(self):
+        info = own_build.read_info(own_build.build(self.environ(), repo_root=self.repo, version="2.0.6.1"))
+        self.assertEqual(info["CFBundleShortVersionString"], "2.0.6.1")
+        self.assertEqual(info["CFBundleVersion"], "113")
+
+    def test_build_carries_the_licences_and_credits(self):
+        resources = own_build.build(self.environ(), repo_root=self.repo) / "Contents" / "Resources"
+        self.assertEqual({p.name: p.read_text() for p in (resources / "Licenses").iterdir()},
+                         {"Rectangle.txt": "Rectangle's licence\n", "Sparkle.txt": "the Sparkle licence\n",
+                          "MASShortcut.txt": "the MASShortcut licence\n"})
+        credits = (resources / "Credits.html").read_text()
+        for name in ("Ryan Hanson", "Spectacle", "not affiliated"):
+            self.assertIn(name, credits)
+
+    def test_build_stops_when_a_licence_is_missing(self):
+        (self.repo / "LICENSE").unlink()
+        with self.assertRaisesRegex(own_build.OwnBuildError, "cannot copy Rectangle's licence"):
+            own_build.build(self.environ(), repo_root=self.repo)
+
+    def test_the_signed_app_may_load_libraries_without_a_team_identifier(self):
+        app = own_build.build(self.environ(), repo_root=self.repo)
+        shown = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], check=True,
+                               capture_output=True).stdout
+        self.assertEqual(plistlib.loads(shown), {"com.apple.security.cs.disable-library-validation": True})
+
+    def test_a_second_build_replaces_the_first(self):
+        app = own_build.build(self.environ(), repo_root=self.repo)
+        (app / "Contents" / "Resources" / "stale.txt").write_text("left from the first build")
+        own_build.build(self.environ(), repo_root=self.repo)
+        self.assertFalse((app / "Contents" / "Resources" / "stale.txt").exists())
+
+    def test_nothing_of_an_earlier_xcode_product_reaches_the_app(self):
+        made = self.repo / own_build.RELEASE_DERIVED_DATA / own_build.XCODE_APP
+        make_app(made, marker="signed with another certificate")
+        app = own_build.build(self.environ(), repo_root=self.repo)
+        self.assertFalse((app / "Contents" / "Resources" / "marker.txt").exists())
+
+    def test_the_executable_holds_no_path_of_the_checkout(self):
+        source = self.repo / "main.c"
+        source.write_text("static int helper(void) { return 0; }\nint main(void) { return helper(); }\n")
+        app = make_app(self.repo / "Sample.app")
+        executable = app / "Contents" / "MacOS" / "Rectangle"
+        subprocess.run(["clang", "-g", "-c", str(source), "-o", str(self.repo / "main.o")], check=True)
+        subprocess.run(["clang", "-g", str(self.repo / "main.o"), "-o", str(executable)], check=True)
+        self.assertIn(str(self.repo).encode(), executable.read_bytes())
+        own_build.strip_symbols(app, self.environ())
+        self.assertNotIn(str(self.repo).encode(), executable.read_bytes())
+        self.assertEqual(subprocess.run(["codesign", "--force", "--sign", "-", str(executable)],
+                                        capture_output=True).returncode, 0)
+        self.assertEqual(subprocess.run([str(executable)]).returncode, 0)
 
     def test_build_passes_release_own_build_and_ad_hoc_signing_to_xcodebuild(self):
         own_build.build(self.environ(), repo_root=self.repo)
@@ -221,7 +303,7 @@ class InstallTest(ToolTestCase):
         super().setUp()
         self.applications = self.root / "Applications"
         self.applications.mkdir()
-        self.installed = self.applications / "Rectangle.app"
+        self.installed = self.applications / "Zectangle.app"
         make_app(self.installed, marker="old")
         ad_hoc_sign(self.installed)
 
@@ -229,29 +311,29 @@ class InstallTest(ToolTestCase):
         return (self.installed / "Contents" / "Resources" / "marker.txt").read_text()
 
     def test_install_replaces_the_older_bundle_and_opens_it(self):
-        app = make_app(self.root / "build" / "Rectangle.app", marker="new")
+        app = make_app(self.root / "build" / "Zectangle.app", marker="new")
         ad_hoc_sign(app)
         target = own_build.install(self.environ(), app, self.applications)
         self.assertEqual(target, self.installed)
         self.assertEqual(self.marker(), "new")
         verify = subprocess.run(["codesign", "--verify", "--deep", "--strict", str(target)], capture_output=True)
         self.assertEqual(verify.returncode, 0, verify.stderr)
-        self.assertEqual(sorted(p.name for p in self.applications.iterdir()), ["Rectangle.app"])
+        self.assertEqual(sorted(p.name for p in self.applications.iterdir()), ["Zectangle.app"])
         commands = self.commands()
         self.assertEqual(len(commands), 2)
         self.assertTrue(commands[0].startswith("osascript -e"))
-        self.assertIn('application id "com.knollsoft.Rectangle"', commands[0])
+        self.assertIn('application id "io.github.tomlin256.zectangle"', commands[0])
         self.assertEqual(commands[1], f"open {self.installed}")
 
     def test_install_into_an_empty_applications_folder(self):
         shutil.rmtree(self.installed)
-        app = make_app(self.root / "build" / "Rectangle.app")
+        app = make_app(self.root / "build" / "Zectangle.app")
         ad_hoc_sign(app)
         own_build.install(self.environ(), app, self.applications)
         self.assertEqual(self.marker(), "new")
 
     def test_install_refuses_a_wrong_bundle_identifier(self):
-        app = make_app(self.root / "build" / "Rectangle.app", bundle_id="com.knollsoft.Rectangle.debug")
+        app = make_app(self.root / "build" / "Zectangle.app", bundle_id="com.knollsoft.Rectangle.debug")
         ad_hoc_sign(app)
         with self.assertRaisesRegex(own_build.OwnBuildError, "bundle identifier is 'com.knollsoft.Rectangle.debug'"):
             own_build.install(self.environ(), app, self.applications)
@@ -259,7 +341,7 @@ class InstallTest(ToolTestCase):
         self.assertEqual(self.commands(), [])
 
     def test_install_refuses_an_unsigned_bundle(self):
-        app = make_app(self.root / "build" / "Rectangle.app")
+        app = make_app(self.root / "build" / "Zectangle.app")
         subprocess.run(["codesign", "--remove-signature", str(app / "Contents" / "MacOS" / "Rectangle")],
                        check=True, capture_output=True)
         with self.assertRaisesRegex(own_build.OwnBuildError, "verifying the signature"):
@@ -268,18 +350,18 @@ class InstallTest(ToolTestCase):
         self.assertEqual(self.commands(), [])
 
     def test_install_leaves_the_old_bundle_in_place_when_the_copy_fails(self):
-        app = make_app(self.root / "build" / "Rectangle.app")
+        app = make_app(self.root / "build" / "Zectangle.app")
         ad_hoc_sign(app)
         self.applications.chmod(0o555)
         with self.assertRaisesRegex(own_build.OwnBuildError, "copying"):
             own_build.install(self.environ(), app, self.applications)
         self.assertEqual(self.marker(), "old")
-        self.assertEqual(sorted(p.name for p in self.applications.iterdir()), ["Rectangle.app"])
+        self.assertEqual(sorted(p.name for p in self.applications.iterdir()), ["Zectangle.app"])
         self.assertEqual(self.commands(), [])
 
     def test_install_stops_when_there_is_no_build(self):
         with self.assertRaisesRegex(own_build.OwnBuildError, "run `own_build.py build` first"):
-            own_build.install(self.environ(), self.root / "missing" / "Rectangle.app", self.applications)
+            own_build.install(self.environ(), self.root / "missing" / "Zectangle.app", self.applications)
         self.assertEqual(self.marker(), "old")
 
 

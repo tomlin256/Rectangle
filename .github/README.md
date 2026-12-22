@@ -15,8 +15,8 @@ in [Rectangle's README](/README.md) about shortcuts, snap areas and tiling holds
   edit the zones with the mouse in Settings > Snap Areas. Hold Shift as you drag to see the zones and snap to one;
   a plain drag leaves the window where you drop it. The settings can change the key, or swap the two.
 - **Peek.** Hold Control and Option to see where windows can snap.
-- **Auto-Zones.** Learns where each app's windows come to rest. It only learns, unless you set it to offer the learned
-  position (Ask) or to put new windows there (Always). What it learns stays on your Mac.
+- **Auto-Zones.** In the Zones mode, learns where each app's windows come to rest. It only learns, unless you set it to
+  offer the learned position (Ask) or to put new windows there (Always). What it learns stays on your Mac.
 - **Control by AI assistants.** An MCP server lets an assistant list and move your windows. It is off until you
   [turn it on](/docs/mcp.md).
 - **Corners below the menu bar.** A window released just below the menu bar in a top corner snaps to that corner.

@@ -76,13 +76,15 @@ Invariants:
   `.gitignore`, and any change to the app. Work is committed and pushed here. Upstream arrives by merging
   `origin/main` into it, never by a rebase, since the branch is published.
 - `snap-modes` is `main` plus the snap mode interface only (`Rectangle/Snapping/SnapMode.swift`,
-  `RectangleSnapMode.swift`, `SnapModePicker.swift`, their tests, and the edits they need in upstream's files),
-  kept fit to offer upstream. Nothing else of this fork goes on it: no `OWN_BUILD`, no `docs/`, no `tools/`, no
-  mode but Rectangle's. A change to the interface is committed there, tested with upstream's own test command,
+  `RectangleSnapMode.swift`, `SnapModePicker.swift`, `SnapAreaModeSections.swift`, their tests, and the edits
+  they need in upstream's files), kept fit to offer upstream. Nothing else of this fork goes on it: no `OWN_BUILD`,
+  no `docs/`, no `tools/`, no mode but Rectangle's. A change to the interface is committed there, tested with upstream's own test command,
   and merged into `own-build` with `--no-ff`; it takes upstream by merging `origin/main`.
 - A snap mode other than Rectangle's lives in `Rectangle/SnapModes/` on `own-build` and is registered in
-  `SnapModes.registerExtraModes()`. What a mode offers beyond the interface (the peek, an editor, a settings
-  section) is a protocol in that folder, so the interface's files stay as they are on `snap-modes`.
+  `SnapModes.registerExtraModes()`. A mode's settings are part of the interface: `settingsSection()` gives them,
+  and the Snap Areas pane never asks which mode it shows. What a mode offers beyond the interface (the peek, an
+  editor, Auto-Zones) is a protocol in that folder, so the interface's files stay as they are on `snap-modes`,
+  but for the corner settings in `SnapAreaModeSections.swift`.
 - An upstream file is edited only when a change needs it, and as little as it needs, since each edit can conflict
   at the next merge.
   `README.md` stays upstream's; this fork's is `.github/README.md`, which GitHub shows first.

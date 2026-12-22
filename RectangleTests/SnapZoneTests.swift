@@ -3,26 +3,6 @@
 import XCTest
 @testable import Rectangle
 
-extension XCTestCase {
-    /// Puts back the settings that only the snap areas read once the test is over. The areas are restored as
-    /// stored too: setting `typedValue` to nil stores "null", which other tests take for areas of the user's.
-    func restoreSnapAreaSettingsAfterTest() {
-        let edges = Defaults.snapBeforeReachingEdges.value
-        let belowMenuBar = Defaults.cornerSnapAreaBelowMenuBar.enabled
-        let cornerSize = Defaults.cornerSnapAreaSize.value
-        let areas = [Defaults.landscapeSnapAreas, Defaults.portraitSnapAreas].map { ($0, $0.typedValue, $0.value) }
-        addTeardownBlock {
-            Defaults.snapBeforeReachingEdges.value = edges
-            Defaults.cornerSnapAreaBelowMenuBar.enabled = belowMenuBar
-            Defaults.cornerSnapAreaSize.value = cornerSize
-            for (setting, typed, stored) in areas {
-                setting.typedValue = typed
-                setting.value = stored
-            }
-        }
-    }
-}
-
 final class ZoneLayoutTests: XCTestCase {
 
     private func zone(_ minX: Int, _ minY: Int, _ maxX: Int, _ maxY: Int) -> Zone {

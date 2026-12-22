@@ -1,6 +1,6 @@
 # Snap modes: each mode supplies its own settings to the Snap Areas pane
 
-Closes [tomlin256/zectangle#21](https://github.com/tomlin256/zectangle/issues/21). Status: approved 2026-12-22, part 1 implemented and installed; part 2, below, in progress.
+Closes [tomlin256/zectangle#21](https://github.com/tomlin256/zectangle/issues/21). Status: approved 2026-12-22, parts 1 and 2 implemented and installed; the check by hand is open.
 
 **Goal:** the pane shows the options every mode shares, plus whatever the active mode hands it. The pane holds no condition about a mode, and a new mode needs no edit to it.
 
@@ -47,7 +47,7 @@ Step 1 starts by copying this plan to `docs/plans/snap-mode-settings.md`, linkin
 
 ## Part 2: the settings hook on `snap-modes`, and Auto-Zones in Zones only
 
-Status: approved 2026-12-22, in progress. It replaces the "Decided" section above: Auto-Zones is a part of Zones.
+Status: approved 2026-12-22, implemented. It replaces the "Decided" section above: Auto-Zones is a part of Zones.
 
 **Goal:** the interface we could offer upstream includes each mode's settings, and Snap Areas shows nothing of Auto-Zones, because it does not run there.
 
@@ -81,3 +81,11 @@ Each step ends with its tests passing, a commit and a push.
 - **Offers during a drag become unreachable:** in Zones a drag has a zone or drops free. I would keep that code and its tests for a later mode with gaps between its targets; removing it is a separate cleanup.
 - **Merge conflicts are expected in step 3,** since the same options already moved on `own-build`. The tests from both branches decide whether the result is right.
 - **Nothing is sent upstream.** This only keeps the branch fit to offer. It is 5 commits behind `main`, and I would leave that for a normal sync.
+
+### Outcome of part 2
+
+- `settingsSection()` is in `SnapMode` on `snap-modes`, where upstream's test command passed (883 app tests, 3 skipped), and is merged into `own-build`, where the full gate passed (1226 app tests, the same 3 skipped, 72 tool tests, the build and the helper's tests).
+- Auto-Zones starts and stops with the mode, and reads no file until a mode it works in is active.
+- The tests of the pane moved to `SnapModeSettingsTests.swift`, on both branches. SwiftUI gives no way to read a drawn view's text, so the test that only Zones shows Auto-Zones looks at the types the sections are made of.
+- A temporary test drew the pane in both modes, with a landscape and a portrait display connected: Snap Areas shows nothing of Auto-Zones or Zones, Zones shows nothing of the snap areas, and the window resizes and returns.
+- Open: the same switch by hand in the installed app.

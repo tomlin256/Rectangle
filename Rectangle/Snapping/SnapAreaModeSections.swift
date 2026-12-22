@@ -1,15 +1,9 @@
-/// SnapAreaModeSettings.swift
+/// SnapAreaModeSections.swift
 
 import SwiftUI
 
-extension RectangleSnapMode: SnapModeSettingsProviding {
-    func settingsSection() -> AnyView {
-        AnyView(SnapAreaModeSections())
-    }
-}
-
 /// The Rectangle mode's part of the Snap Areas pane: what each snap area does on a landscape and on a
-/// portrait display, and where the areas start.
+/// portrait display, and how far from an edge they start.
 struct SnapAreaModeSections: View {
     @Environment(SnapAreaViewModel.self) private var viewModel
 

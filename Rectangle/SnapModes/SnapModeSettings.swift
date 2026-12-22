@@ -2,7 +2,7 @@
 
 import SwiftUI
 
-/// The peek's settings and the id of the active snap mode, for the Snap Areas pane.
+/// The peek's settings, for the Snap Areas pane.
 @Observable
 final class SnapPeekSettingsModel {
     struct ModifierOption: Identifiable, Equatable {
@@ -54,15 +54,6 @@ final class SnapPeekSettingsModel {
         }
     }
 
-    /// The id of the active snap mode, kept current as the settings change.
-    private(set) var activeModeId: String
-
-    /// The mode that runs for `activeModeId`: the Rectangle mode for an id no registered mode has.
-    var activeMode: SnapMode { SnapModes.mode(withId: activeModeId) ?? SnapModes.rectangle }
-
-    /// The active mode as the source of its own settings; nil when it has none.
-    var settingsProvider: SnapModeSettingsProviding? { activeMode as? SnapModeSettingsProviding }
-
     /// The offered modifier sets, followed by the stored one when it is none of them.
     var modifierOptions: [ModifierOption] {
         var options = Self.offeredModifiers.map { ModifierOption(id: Int($0.rawValue), name: Self.name(of: $0)) }
@@ -76,7 +67,7 @@ final class SnapPeekSettingsModel {
     var holdDelayText: String { String(format: "%.1f", holdDelay) }
 
     @ObservationIgnored private var reloading = false
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private let center: NotificationCenter
 
     init(center: NotificationCenter = .default) {
@@ -84,18 +75,11 @@ final class SnapPeekSettingsModel {
         enabled = Defaults.snapPeek.enabled
         modifiers = Defaults.snapPeekModifiers.value
         holdDelay = Defaults.snapPeekHoldDelay.value
-        activeModeId = SnapModes.activeId
-        observers = [
-            Notification.Name.configImported.onPost(center: center) { [weak self] _ in self?.syncDefaults() },
-            // The mode picker writes the snap mode with no notice of its own.
-            center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { [weak self] _ in
-                self?.syncActiveMode()
-            },
-        ]
+        observer = Notification.Name.configImported.onPost(center: center) { [weak self] _ in self?.syncDefaults() }
     }
 
     deinit {
-        for observer in observers { center.removeObserver(observer) }
+        if let observer { center.removeObserver(observer) }
     }
 
     /// Re-reads every setting, as after an import.
@@ -105,24 +89,14 @@ final class SnapPeekSettingsModel {
         enabled = Defaults.snapPeek.enabled
         modifiers = Defaults.snapPeekModifiers.value
         holdDelay = Defaults.snapPeekHoldDelay.value
-        syncActiveMode()
-    }
-
-    func syncActiveMode() {
-        let id = SnapModes.activeId
-        if id != activeModeId { activeModeId = id }
     }
 }
 
-/// What the Snap Areas pane shows below the mode picker: the active mode's own sections, when it has any,
-/// and the peek's settings.
-struct SnapModeExtraSections: View {
+/// The peek's section of the Snap Areas pane, the same in every mode.
+struct SnapPeekSection: View {
     @State private var model = SnapPeekSettingsModel()
 
     var body: some View {
-        if let provider = model.settingsProvider {
-            provider.settingsSection()
-        }
         Section {
             Toggle("Show snap positions while modifier keys are held", isOn: $model.enabled)
             Picker("Modifier keys", selection: $model.modifiers) {
@@ -135,9 +109,6 @@ struct SnapModeExtraSections: View {
                 Text("Hold for \(model.holdDelayText) s")
             }
             .disabled(!model.enabled)
-        }
-        .onChange(of: model.activeModeId) { _, _ in
-            Notification.Name.snapAreaSettingsNeedsResize.post()
         }
     }
 }

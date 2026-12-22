@@ -5,8 +5,8 @@ import SwiftUI
 /// Zones that tile each display: a window dragged over a zone fills it when released, and every zone of every
 /// display is shown in the peek meanwhile. `Defaults.snapZoneModifiers` and `Defaults.snapZoneKeyAction` say
 /// when a drag snaps; while it does not, it has no target and shows no zones, and the window drops where it is.
-final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapModeSettingsProviding,
-                          SnapModeDroppingFree, SnapModeAutoPlacing {
+final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapModeDroppingFree,
+                          SnapModeAutoPlacing {
     static let shared = ZoneSnapMode()
 
     /// A display as the mode needs it. `usableFrame` is what the zones tile.

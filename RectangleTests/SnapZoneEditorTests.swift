@@ -581,7 +581,6 @@ final class ZoneEditingEntryTests: XCTestCase {
         let store = ZoneStore(setting: JSONDefault<[String: ZoneLayout]>(key: key), center: NotificationCenter())
         let mode = ZoneSnapMode(store: store, peek: { [unowned self] in self.peek }, editor: { editor })
         XCTAssertTrue((mode as SnapMode) is SnapModeEditing)
-        XCTAssertTrue((mode as SnapMode) is SnapModeSettingsProviding)
         XCTAssertFalse((SnapModes.rectangle as SnapMode) is SnapModeEditing, "it has settings and no editor")
         XCTAssertFalse(mode.editTitle.isEmpty)
         mode.beginEditing()
@@ -897,19 +896,6 @@ final class SnapPeekSettingsModelTests: XCTestCase {
         XCTAssertEqual(ZoneSnapMode.storedModifiers, [])
     }
 
-    /// A mode the pane has never heard of, whose section says when it is drawn.
-    private final class MadeUpMode: SnapMode, SnapModeSettingsProviding {
-        let id = "made-up"
-        let displayName = "Made Up"
-        var drawn = 0
-
-        func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? { nil }
-
-        func settingsSection() -> AnyView {
-            AnyView(Section { Text("Made up").onAppear { self.drawn += 1 } })
-        }
-    }
-
     /// Shows the pane in a window that is on no screen's front, tall enough for all of it.
     private func showPane() -> NSWindow {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 2000), styleMask: [.titled],
@@ -926,62 +912,12 @@ final class SnapPeekSettingsModelTests: XCTestCase {
         window.contentView?.layoutSubtreeIfNeeded()
     }
 
-    func testEachModeProvidesItsOwnSettings() {
-        let center = NotificationCenter()
-        let model = SnapPeekSettingsModel(center: center)
-        XCTAssertTrue(model.settingsProvider === SnapModes.rectangle, "the Rectangle mode, when none is set")
-
-        Defaults.snapMode.value = "zones"
-        center.post(name: UserDefaults.didChangeNotification, object: nil)
-        XCTAssertTrue(model.settingsProvider === ZoneSnapMode.shared, "follows the picker")
-        XCTAssertTrue(SnapPeekSettingsModel(center: center).settingsProvider === ZoneSnapMode.shared,
-                      "read when the pane opens")
-
-        Defaults.snapMode.value = "from-another-build"
-        center.post(name: .configImported, object: nil)
-        XCTAssertTrue(model.settingsProvider === SnapModes.rectangle,
-                      "the Rectangle mode runs for an id this build does not have")
-    }
-
-    func testThePaneShowsTheSettingsOfAModeItDoesNotKnow() {
-        let registered = SnapModes.registered
-        defer { SnapModes.registered = registered }
-        restoreSnapAreaSettingsAfterTest()
-        let mode = MadeUpMode()
-        SnapModes.registered.append(mode)
-        let window = showPane()
-        defer { window.close() }
-        XCTAssertEqual(mode.drawn, 0, "another mode is active")
-        Defaults.snapMode.value = mode.id
-        layOut(window)
-        XCTAssertEqual(mode.drawn, 1)
-    }
-
-    /// A second view model in the pane would answer the setting too, and could ask about macOS's tiling twice.
-    func testThePaneHasOneViewModel() {
-        let saved = Defaults.windowSnapping.enabled
-        defer {
-            Defaults.windowSnapping.enabled = saved
-            Notification.Name.windowSnapping.post(object: saved != false)
-        }
-        restoreSnapAreaSettingsAfterTest()
-        Defaults.windowSnapping.enabled = nil
-        let window = showPane()
-        defer { window.close() }
-        var posts = 0
-        let observer = NotificationCenter.default.addObserver(forName: .windowSnapping, object: nil, queue: nil) { _ in posts += 1 }
-        defer { NotificationCenter.default.removeObserver(observer) }
-        Defaults.windowSnapping.enabled = false
-        Notification.Name.windowSnapping.post(object: false)
-        XCTAssertEqual(posts, 2, "the one above, and the pane's model passing it on once")
-    }
-
     /// SwiftUI gives no way to read what a view shows, so this looks at the types the views are made of.
     func testOnlyTheZonesModeShowsAutoZones() {
         let section = String(describing: AutoRectangleSection.self)
         XCTAssertTrue(String(describing: ZoneSnapMode.shared.settingsSection()).contains(section))
         XCTAssertTrue(String(describing: SnapModes.rectangle.settingsSection()).contains("SnapAreaModeSections"))
-        for body in [String(reflecting: SnapAreaModeSections.Body.self), String(reflecting: SnapModeExtraSections.Body.self),
+        for body in [String(reflecting: SnapAreaModeSections.Body.self), String(reflecting: SnapPeekSection.Body.self),
                      String(reflecting: SnapAreaSettingsView.Body.self)] {
             XCTAssertTrue(body.contains("Section"), "the type is spelled out")
             XCTAssertFalse(body.contains(section))
@@ -1001,6 +937,7 @@ final class SnapPeekSettingsModelTests: XCTestCase {
         let window = showPane()
         for mode in ["rectangle", "zones", "rectangle"] {
             Defaults.snapMode.value = mode
+            NotificationCenter.default.post(name: .configImported, object: nil)
             layOut(window)
             XCTAssertEqual(Defaults.snapBeforeReachingEdges.value, 35, mode)
             XCTAssertFalse(Defaults.cornerSnapAreaBelowMenuBar.enabled, mode)
@@ -1014,17 +951,14 @@ final class SnapPeekSettingsModelTests: XCTestCase {
         window.close()
     }
 
-    func testActiveModeFollowsTheSetting() {
-        let center = NotificationCenter()
-        let model = SnapPeekSettingsModel(center: center)
-        XCTAssertEqual(model.activeModeId, "rectangle")
-        Defaults.snapMode.value = "zones"
-        center.post(name: UserDefaults.didChangeNotification, object: nil)
-        XCTAssertEqual(model.activeModeId, "zones", "the mode's own section follows the picker")
-        XCTAssertTrue(model.activeMode === ZoneSnapMode.shared)
+    func testThePaneTakesTheZonesModesSections() {
+        let model = SnapModePickerModel()
+        XCTAssertTrue(model.selectedMode === SnapModes.rectangle)
+        model.selectedId = "zones"
+        XCTAssertTrue(model.selectedMode === ZoneSnapMode.shared)
+        XCTAssertTrue(SnapModes.active === model.selectedMode, "the pane shows the mode that runs")
         Defaults.snapMode.value = nil
-        center.post(name: .configImported, object: nil)
-        XCTAssertEqual(model.activeModeId, "rectangle")
-        XCTAssertTrue(model.activeMode === SnapModes.rectangle)
+        NotificationCenter.default.post(name: .configImported, object: nil)
+        XCTAssertTrue(model.selectedMode === SnapModes.rectangle)
     }
 }

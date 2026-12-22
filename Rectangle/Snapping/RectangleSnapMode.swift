@@ -1,6 +1,6 @@
 /// RectangleSnapMode.swift
 
-import Cocoa
+import SwiftUI
 
 /// Snap areas at the screen's edges and corners, each set to a window action in the Snap Areas settings.
 final class RectangleSnapMode: SnapMode {
@@ -15,5 +15,9 @@ final class RectangleSnapMode: SnapMode {
     func previewRect(for target: SnapTarget, window: Window, drag: SnapDrag) -> CGRect? {
         guard let snapArea = target.snapArea else { return nil }
         return drag.manager.getBoxRect(hotSpot: snapArea, currentWindow: window)
+    }
+
+    func settingsSection() -> AnyView {
+        AnyView(SnapAreaModeSections())
     }
 }

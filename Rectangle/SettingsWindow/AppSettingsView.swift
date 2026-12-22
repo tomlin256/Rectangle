@@ -63,6 +63,8 @@ struct AppSettingsView: View {
                 Toggle("Remove keyboard shortcut restrictions", isOn: $viewModel.allowAnyShortcut)
             }
 
+            AssistantControlSection()
+
             // MARK: - Footer Actions
             Section {
                 HStack {

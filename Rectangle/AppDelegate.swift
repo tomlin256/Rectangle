@@ -96,6 +96,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Notification.Name.todoMenuToggled.onPost(using: { _ in
             self.initializeTodo(false)
         })
+
+        AssistantControl.shared.start()
         
         prevActiveAppObservation = NSWorkspace.shared.observe(\.frontmostApplication, options: .old) { workspace, change in
             self.prevActiveApp = change.oldValue ?? nil

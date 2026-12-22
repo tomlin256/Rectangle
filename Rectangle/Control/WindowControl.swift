@@ -412,7 +412,7 @@ final class WindowControl {
         }
         environment.schedule(Self.actionTimeout) { finish(.timedOut) }
         // `.newWindow` is the source of a placement the user's own hand did not make: it repeats nothing,
-        // opens no panel and teaches Auto-Rectangle nothing.
+        // opens no panel and teaches Auto-Zones nothing.
         environment.perform(ExecutionParameters(action, updateRestoreRect: false, screen: screen, windowElement: window.element,
                                                 windowId: window.id, source: .newWindow, preservesFocus: true,
                                                 completion: { finish(isMade ? nil : .notApplied) },

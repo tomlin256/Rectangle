@@ -142,7 +142,7 @@ final class LearningDataModelTests: XCTestCase {
 
     func testWithNoLearnerOrAModelThatCannotEncodeItSaysWhy() {
         let empty = make()
-        XCTAssertEqual(empty.problem, "Auto-Rectangle has no data in memory. Set it to learn first.")
+        XCTAssertEqual(empty.problem, "Auto-Zones has no data in memory. Set it to learn first.")
         XCTAssertTrue(empty.rows.isEmpty)
         XCTAssertEqual(empty.modelId, "")
         XCTAssertEqual(empty.stateText, "")
@@ -150,7 +150,7 @@ final class LearningDataModelTests: XCTestCase {
 
         failure = LearningModelError.unreadable(name: "the state", reason: "it is broken")
         let broken = make()
-        XCTAssertEqual(broken.problem, "Auto-Rectangle: the state cannot be read (it is broken). It is left as it is: move the file away to start again.")
+        XCTAssertEqual(broken.problem, "Auto-Zones: the state cannot be read (it is broken). It is left as it is: move the file away to start again.")
         failure = nil
         set([])
         broken.refresh()
@@ -193,7 +193,7 @@ final class LearningDataWindowTests: XCTestCase {
         let window = try XCTUnwrap(shower.window)
         defer { window.close() }
         XCTAssertTrue(window.isVisible)
-        XCTAssertEqual(window.title, "Auto-Rectangle Data")
+        XCTAssertEqual(window.title, "Auto-Zones Data")
         XCTAssertTrue(window.styleMask.contains(.resizable))
         XCTAssertFalse(window.isReleasedWhenClosed)
         XCTAssertEqual(shower.model?.total, 0)

@@ -2,7 +2,7 @@
 
 import SwiftUI
 
-/// What Auto-Rectangle has learned from, as it is stored: every observation in the log, and the state of
+/// What Auto-Zones has learned from, as it is stored: every observation in the log, and the state of
 /// the learning model. It shows the learner as it was at the last `refresh()` and changes nothing.
 @Observable
 final class LearningDataModel {
@@ -82,7 +82,7 @@ final class LearningDataModel {
         let read: AutoRectangle.LearningData?
         do {
             read = try data()
-            problem = read == nil ? String(localized: "Auto-Rectangle has no data in memory. Set it to learn first.") : nil
+            problem = read == nil ? String(localized: "Auto-Zones has no data in memory. Set it to learn first.") : nil
         } catch {
             read = nil
             problem = (error as? CustomStringConvertible)?.description ?? error.localizedDescription
@@ -218,7 +218,7 @@ struct LearningDataView: View {
     }
 }
 
-/// The one window that shows Auto-Rectangle's data. It belongs to no other window, so it stays open
+/// The one window that shows Auto-Zones' data. It belongs to no other window, so it stays open
 /// when the settings window closes.
 final class LearningDataWindow {
     static let shared = LearningDataWindow()
@@ -239,7 +239,7 @@ final class LearningDataWindow {
             let model = makeModel()
             let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 520),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = String(localized: "Auto-Rectangle Data")
+            window.title = String(localized: "Auto-Zones Data")
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: LearningDataView(model: model))
             window.center()

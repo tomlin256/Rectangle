@@ -12,8 +12,9 @@
 Commands:
     check    Xcode is present at DEVELOPER_DIR and RECTANGLE_SIGN_IDENTITY is in the keychain.
     build    The Release build with OWN_BUILD, made into build/release-macos-arm64/Own/Zectangle.app: this fork's
-             name, bundle identifier, URL scheme, credits and licences, and the helper for AI assistants built
-             from mcp/, signed with RECTANGLE_SIGN_IDENTITY and verified.
+             name, also in the text of every language, bundle identifier, URL scheme, credits and licences, and
+             the helper for AI assistants built from mcp/, signed with RECTANGLE_SIGN_IDENTITY and verified.
+             It stops when text that names Rectangle is left where the app would show it.
     install  Quits a running Zectangle, replaces <applications>/Zectangle.app with the build and opens it. The
              first time, it also brings over the settings and learned data of an installed Rectangle and moves
              Rectangle.app to the Trash.
@@ -38,6 +39,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 DEFAULT_DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
@@ -70,6 +72,26 @@ TAP_REMOTE = "git@github.com:tomlin256/homebrew-tap.git"
 CASK_TOKEN = "zectangle"
 CASK_FILE = Path("Casks") / f"{CASK_TOKEN}.rb"
 MINIMUM_MACOS = "14.0"
+
+UPSTREAM_NAME = "Rectangle"
+# How a translation writes the app's name when it does not write UPSTREAM_NAME.
+TRANSLATED_NAMES = {"ar": ("المستطيل", "مستطيل"), "vi": ("hình chữ nhật",)}
+# Xcode writes the text it finds in each Swift file here, with its key, table, file and line.
+EXTRACTED_TEXT = (Path("Build") / "Intermediates.noindex" / "Rectangle.build" / "Release" / "Rectangle.build"
+                  / "Objects-normal" / "arm64")
+STORYBOARD = Path("Rectangle") / "Base.lproj" / "Main.storyboard"
+# Uses of the name in Swift string literals that stay: identifiers, file names, and the names of queues.
+KEPT_IN_LITERALS = re.compile(r"com\.knollsoft\.Rectangle|RectangleConfig|\bautoRectangle\w*|"
+                              r"Rectangle\.(?:LayoutHelper|diagnostics|WindowAnimation)\b")
+# Whole literals that stay, by file: upstream's app, the choice of default shortcuts, and folders in Application
+# Support.
+KEPT_LITERALS = {
+    "Rectangle/AppDelegate.swift": {"Rectangle"},
+    "Rectangle/SettingsWindow/AppSettingsViewModel.swift": {"Rectangle"},
+    "Rectangle/Config/Config.swift": {"Rectangle"},
+    "Rectangle/AutoRectangle/PlacementLearner.swift": {"Auto-Rectangle"},
+}
+SWIFT_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 # {version} and {sha256} are filled in by cask_text; #{{version}} is Homebrew's own.
 CASK_TEMPLATE = """\
@@ -335,7 +357,114 @@ def add_notices(app, repo_root):
             shutil.copyfile(source, licences / f"{name}.txt")
         except OSError as error:
             raise OwnBuildError(f"cannot copy {name}'s licence into the app: {error}") from error
+    # Upstream's list of the connections the app makes, for firewalls. This build makes none.
+    (resources / "InternetAccessPolicy.plist").unlink(missing_ok=True)
     (resources / "Credits.html").write_text(CREDITS_HTML, encoding="utf-8")
+
+
+def read_strings(path, environ):
+    """The compiled string table at path as a dictionary; plutil reads every format that Xcode writes."""
+    table = plistlib.loads(run(["plutil", "-convert", "xml1", "-o", "-", path], environ, f"reading {path}").encode())
+    odd = [key for key, value in table.items() if not isinstance(value, str)]
+    if odd:
+        raise OwnBuildError(f"{path} holds {odd[0]!r}, which is not plain text: teach rename_text to rename it")
+    return table
+
+
+def extracted_text(repo_root):
+    """The keys of the default table that the app's Swift files use, and the (file, line) of each text in them.
+
+    Xcode gives no line for some texts. Those are in the keys alone.
+    """
+    folder = repo_root / RELEASE_DERIVED_DATA / EXTRACTED_TEXT
+    keys, places = set(), set()
+    for path in sorted(folder.glob("*.stringsdata")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            source = Path(data["source"])
+            if not source.is_file():
+                continue  # Xcode leaves the text of a deleted Swift file behind.
+            for table, entries in data["tables"].items():
+                for entry in entries:
+                    if table == "Localizable":
+                        keys.add(entry["key"])
+                    if "location" in entry:
+                        places.add((str(source.resolve()), entry["location"]["startingLine"]))
+        except (OSError, ValueError, KeyError) as error:
+            raise OwnBuildError(f"cannot read the text that Xcode found, in {path}: {error!r}") from error
+    if not keys:
+        raise OwnBuildError(f"Xcode left no list of the app's text in {folder}")
+    return keys, places
+
+
+def storyboard_text(repo_root):
+    """The text of the main storyboard that names Rectangle, by its key in the Main table."""
+    path = repo_root / STORYBOARD
+    try:
+        root = ElementTree.parse(path).getroot()
+    except (OSError, ElementTree.ParseError) as error:
+        raise OwnBuildError(f"cannot read {path}: {error}") from error
+    return {f"{element.get('id')}.{name}": value for element in root.iter() if element.get("id")
+            for name, value in element.attrib.items()
+            if UPSTREAM_NAME in value and not name.startswith("custom")}
+
+
+def rename_text(app, repo_root, environ):
+    """Give the app's name as DISPLAY_NAME in the string tables of every language.
+
+    Only values change: the app looks its text up by keys that say Rectangle. A language that lacks one of those
+    texts gets it in English, since macOS would show the key, or the storyboard's own text, in its place.
+    """
+    keys, _ = extracted_text(repo_root)
+    needed = {"Localizable.strings": {key: key for key in keys if UPSTREAM_NAME in key},
+              "Main.strings": storyboard_text(repo_root)}
+    languages = [path for path in sorted((app / "Contents" / "Resources").glob("*.lproj")) if path.stem != "Base"]
+    if not languages:
+        raise OwnBuildError(f"{app} has no languages")
+    english = app / "Contents" / "Resources" / "en.lproj"
+    for name, texts in needed.items():
+        source = read_strings(english / name, environ) if (english / name).exists() else {}
+        texts = {key: source.get(key, text) for key, text in texts.items()}
+        for language in languages:
+            path = language / name
+            table = {**texts, **(read_strings(path, environ) if path.exists() else {})}
+            for key, value in table.items():
+                for old in (UPSTREAM_NAME, *TRANSLATED_NAMES.get(language.stem, ())):
+                    value = value.replace(old, DISPLAY_NAME)
+                table[key] = value
+            path.write_bytes(plistlib.dumps(table, fmt=plistlib.FMT_BINARY))
+
+
+def fixed_text(repo_root):
+    """Where Swift literals outside the string tables name Rectangle, except those that stay: "file:line: literal"."""
+    keys, places = extracted_text(repo_root)
+    written = {key.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") for key in keys
+               if key != UPSTREAM_NAME}
+    found = []
+    for path in sorted((repo_root / "Rectangle").rglob("*.swift")):
+        file = str(path.relative_to(repo_root))
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if line.lstrip().startswith("//") or (str(path.resolve()), number) in places:
+                continue
+            for literal in SWIFT_LITERAL.findall(line):
+                if literal in written or literal in KEPT_LITERALS.get(file, ()):
+                    continue
+                if UPSTREAM_NAME in KEPT_IN_LITERALS.sub("", literal):
+                    found.append(f'{file}:{number}: "{literal}"')
+    return found
+
+
+def check_text(app, repo_root, environ):
+    """Refuse an app that would show Rectangle as its own name, in a string table or a literal in the code."""
+    left = []
+    for path in sorted((app / "Contents" / "Resources").glob("*.lproj/*.strings")):
+        names = (UPSTREAM_NAME, *TRANSLATED_NAMES.get(path.parent.stem, ()))
+        left += [f"{path.parent.name}/{path.name}: {key!r}" for key, value in read_strings(path, environ).items()
+                 if any(name in value for name in names)]
+    left += fixed_text(repo_root)
+    if left:
+        raise OwnBuildError("the app would show Rectangle as its name. Make a literal read Bundle.main.appName, or "
+                            "add one that stays to KEPT_LITERALS:\n" + "\n".join(left))
 
 
 def strip_symbols(app, environ):
@@ -381,6 +510,8 @@ def build(environ, repo_root=REPO_ROOT, version=None):
         shutil.rmtree(app)
     run(["ditto", made, app], environ, f"copying {made} to {app}")
     stamp_identity(app, version)
+    rename_text(app, repo_root, environ)
+    check_text(app, repo_root, environ)
     add_notices(app, repo_root)
     add_helper(app, build_helper(environ, repo_root), repo_root)
     strip_symbols(app, environ)

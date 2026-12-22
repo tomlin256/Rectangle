@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#13](https://github.com/tomlin256/Rectangle/issues/13).
 
-Status: proposed 2026-12-22; the work waits for approval.
+Status: approved 2026-12-22, all five steps; in progress.
 
 **Goal:** the app, its repository and its cask present themselves as Zectangle everywhere, in every language, and a
 merge from upstream stays as easy as it is now.
@@ -28,10 +28,11 @@ merge from upstream stays as easy as it is now.
   with the English text under the new name. No upstream string file is edited. Arabic gets the name in Latin letters.
 - **What keeps the name Rectangle:** the credits and licences, the Rectangle snap mode, the "Rectangle" choice of
   default shortcuts (the other is Spectacle), and `RectangleConfig.json`, so a config moves between the two apps.
-- **"Auto-Rectangle" stays** as the name of the learning feature and of its settings.
+- **"Auto-Rectangle" becomes "Auto-Zones"** wherever the app shows it. Its settings' keys, its types and its folder
+  in Application Support keep their names, so no setting or learned data moves.
 - **Fixed sentences:** those few lines read the app's name from the bundle, so they are right in any build.
 - **Icon:** new files in place of upstream's `AppIcon.icon` and `StatusTemplate` images. Two drawings are in
-  [rebrand-icon-options.png](rebrand-icon-options.png). A, recommended, is a Z made of three zones; B is a window
+  [rebrand-icon-options.png](rebrand-icon-options.png). A, chosen, is a Z made of three zones; B is a window
   cut into two zones. Both use orange, so neither is mistaken for Rectangle's blue.
 - **Repository:** renamed to `tomlin256/zectangle`, with its own description. GitHub redirects the old links,
   releases included. `own-build` becomes the default branch, and `.github/README.md`, which GitHub prefers to the
@@ -76,10 +77,21 @@ Each code step ends with the full gate, a checkpoint commit and a push.
 
 ## Decisions
 
-1. **Icon:** A (planned) or B.
-2. **Learning feature:** keep "Auto-Rectangle" (planned), or rename it, for example "Auto-Zones".
-3. **Repository name:** `zectangle` (planned).
+Made on 2026-12-22:
+
+1. **Icon:** A.
+2. **Learning feature:** renamed to "Auto-Zones".
+3. **Repository name:** `zectangle`.
 
 ## Outcome
 
-Filled in as the steps land.
+**Steps 1 and 2** landed together, since the build refuses an app with a fixed sentence left.
+
+- 903 values changed, 469 gaps filled; a separate scan of the built app's tables finds Rectangle in none of them, and
+  the format placeholders are as they were.
+- The check runs in `build`, not only in `release`, so the gate after a `sync` catches a new upstream text. Xcode's
+  own list of the text it extracts tells a sentence that has a table from one that has not.
+- No table entry needed keeping: the "Rectangle" choice of shortcuts is a literal in the code.
+- Vietnamese also translated the name as the shape, in one sentence.
+- Added: the log window's title, and `InternetAccessPolicy.plist` is left out, since it lists upstream's connections
+  and this build makes none.

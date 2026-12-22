@@ -34,13 +34,13 @@ enum LearningModelError: Error, Equatable, CustomStringConvertible {
     var description: String {
         switch self {
         case .unknownModel(let id, let known):
-            return "Auto-Rectangle: no learning model has the id \"\(id)\" that autoRectangleLearningModel names. "
+            return "Auto-Zones: no learning model has the id \"\(id)\" that autoRectangleLearningModel names. "
                 + "The models are: \(known.joined(separator: ", ")). Set autoRectangleLearningModel to one of them."
         case .newerVersion(let name, let found, let supported):
-            return "Auto-Rectangle: \(name) has version \(found), and this build reads up to version \(supported). "
+            return "Auto-Zones: \(name) has version \(found), and this build reads up to version \(supported). "
                 + "It was written by a newer build and is left as it is: use that build, or move the file away to start again."
         case .unreadable(let name, let reason):
-            return "Auto-Rectangle: \(name) cannot be read (\(reason)). It is left as it is: move the file away to start again."
+            return "Auto-Zones: \(name) cannot be read (\(reason)). It is left as it is: move the file away to start again."
         }
     }
 }

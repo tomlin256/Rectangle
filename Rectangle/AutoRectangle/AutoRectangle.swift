@@ -2,14 +2,14 @@
 
 import Cocoa
 
-/// Auto-Rectangle: learns where each application's windows come to rest.
+/// Auto-Zones: learns where each application's windows come to rest.
 ///
 /// It is a layer over the active snap mode, whichever that is: it has no snap mode of its own. What it
 /// learns stays in files on this Mac, keyed by bundle identifier, and holds no window title.
 final class AutoRectangle {
     static let shared = AutoRectangle()
 
-    /// What Auto-Rectangle reads from outside itself.
+    /// What Auto-Zones reads from outside itself.
     struct Environment {
         /// Where the files are kept; a throw here is a problem like an unreadable file.
         var directory: () throws -> URL = { try LearningFiles.standardDirectory() }
@@ -170,7 +170,7 @@ final class AutoRectangle {
             }
             problem = nil
         } catch {
-            let message = (error as? LearningModelError)?.description ?? "Auto-Rectangle: \(error.localizedDescription)"
+            let message = (error as? LearningModelError)?.description ?? "Auto-Zones: \(error.localizedDescription)"
             if message != problem { environment.report(message) }
             problem = message
             if learner?.model.id != configuration.modelId {
@@ -280,7 +280,7 @@ final class AutoRectangle {
         case notLearning
 
         var description: String {
-            "Auto-Rectangle is not learning, so there is nothing to export or to import into. Turn it on first."
+            "Auto-Zones is not learning, so there is nothing to export or to import into. Turn it on first."
         }
     }
 
@@ -356,7 +356,7 @@ final class AutoRectangle {
         do {
             try files.save(learner)
         } catch {
-            environment.report("Auto-Rectangle: what was learned could not be written to \(files.directory.path): \(error.localizedDescription)")
+            environment.report("Auto-Zones: what was learned could not be written to \(files.directory.path): \(error.localizedDescription)")
         }
     }
 }

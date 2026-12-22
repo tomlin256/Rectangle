@@ -24,7 +24,7 @@ final class SettingsEditorWindowController: NSWindowController {
         self.model = model
         let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsEditorView(model: model)))
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.title = "Rectangle Settings Editor"
+        window.title = "\(Bundle.main.appName) Settings Editor"
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 900, height: 600))
         window.center()
@@ -57,7 +57,7 @@ struct SettingsEditorView: View {
                 Spacer()
                 if model.restartNeeded {
                     Label {
-                        Text(verbatim: "Restart Rectangle to apply launch-only settings")
+                        Text(verbatim: "Restart \(Bundle.main.appName) to apply launch-only settings")
                     } icon: {
                         Image(systemName: "arrow.clockwise.circle.fill")
                     }

@@ -3,7 +3,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Auto-Rectangle's setting and what it has learned, for the Snap Areas pane.
+/// Auto-Zones' setting and what it has learned, for the Snap Areas pane.
 @Observable
 final class AutoRectangleSettingsModel {
     struct Row: Identifiable, Equatable {
@@ -124,7 +124,7 @@ final class AutoRectangleSettingsModel {
     func chooseExport() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "AutoRectangle.json"
+        panel.nameFieldStringValue = "Auto-Zones.json"
         if panel.runModal() == .OK, let url = panel.url { exportLearned(to: url) }
     }
 
@@ -137,13 +137,13 @@ final class AutoRectangleSettingsModel {
     }
 }
 
-/// The Auto-Rectangle section of the Snap Areas pane.
+/// The Auto-Zones section of the Snap Areas pane.
 struct AutoRectangleSection: View {
     @State private var model = AutoRectangleSettingsModel()
 
     var body: some View {
         Section {
-            Picker("Auto-Rectangle", selection: $model.setting) {
+            Picker("Auto-Zones", selection: $model.setting) {
                 Text("Off").tag(AutoRectangleSetting.off)
                 Text("Learn only").tag(AutoRectangleSetting.learnOnly)
                 Text("Ask").tag(AutoRectangleSetting.ask)

@@ -6,7 +6,7 @@ class ApplicationToggle: NSObject {
     
     private var disabledApps = Set<String>()
     public private(set) static var frontAppId: String? = Bundle.main.bundleIdentifier
-    public private(set) static var frontAppName: String? = "Rectangle"
+    public private(set) static var frontAppName: String? = Bundle.main.appName
     public private(set) static var shortcutsDisabled: Bool = false
 
     private let shortcutManager: ShortcutManager

@@ -113,7 +113,47 @@ def make_fake_xcode(dev_dir, log, version_text="Xcode 99.0\nBuild version 99A1",
         "<key>CFBundleExecutable</key><string>Rectangle</string>\n"
         "<key>CFBundlePackageType</key><string>APPL</string>\n"
         "</dict></plist>\n"
-        "EOF\n")
+        "EOF\n"
+        # The compiled string tables, and the list of the text that Xcode finds in the Swift files.
+        f'cp -R "{dev_dir / "compiled"}/" "$app/Contents/Resources"\n'
+        f'objects="$dd/{own_build.EXTRACTED_TEXT}"; mkdir -p "$objects"\n'
+        f'sed "s|@REPO@|$(dirname "$(dirname "$dd")")|" "{dev_dir / "View.stringsdata"}" > "$objects/View.stringsdata"\n')
+    for language, tables in LANGUAGES.items():
+        for name, table in tables.items():
+            path = dev_dir / "compiled" / f"{language}.lproj" / f"{name}.strings"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # As Xcode writes them: UTF-16, with a declaration that says UTF-8.
+            path.write_bytes(plistlib.dumps(table).decode().encode("utf-16"))
+    (dev_dir / "compiled" / "InternetAccessPolicy.plist").write_text("what upstream connects to")
+    (dev_dir / "View.stringsdata").write_text(json.dumps({"source": "@REPO@/Rectangle/View.swift", "tables": {
+        "Localizable": [{"key": "About Rectangle", "location": {"startingLine": 1}},
+                        {"key": 'Let Rectangle do "%@"?', "location": {"startingLine": 2}},
+                        {"key": 'The Rectangle\n"menu"'}, {"key": "Undo", "location": {"startingLine": 4}}]}}))
+
+
+LANGUAGES = {
+    "en": {"Localizable": {"About Rectangle": "About Rectangle", "Undo": "Undo"}, "Main": {}},
+    "de": {"Localizable": {"About Rectangle": "Über Rectangle", "Undo": "Widerrufen",
+                           'Let Rectangle do "%@"?': "Darf Rectangle „%1$@“ ausführen?"},
+           "Main": {"abc-12-xyz.title": "Rectangle beenden"}},
+    "ar": {"Localizable": {"About Rectangle": "حول المستطيل"}, "Main": {"abc-12-xyz.title": "مستطيل"}},
+}
+
+
+def make_app_sources(repo):
+    """The parts of the app's sources that own_build.py reads for the app's name."""
+    storyboard = repo / own_build.STORYBOARD
+    storyboard.parent.mkdir(parents=True)
+    storyboard.write_text('<document><menuItem title="Quit Rectangle" id="abc-12-xyz"/>'
+                          '<menuItem title="Undo" id="abc-13-xyz"/>'
+                          '<customObject customModule="Rectangle" id="abc-14-xyz"/></document>')
+    (repo / "Rectangle" / "View.swift").write_text(
+        'Text("About Rectangle")\n'
+        'String(localized: "Let Rectangle do \\"\\(action)\\"?")\n'
+        'Step(text: "The Rectangle\\n\\"menu\\"")\n'
+        'Text("Undo")\n'
+        '/// Rectangle, "Rectangle" in a comment\n'
+        'let key = "com.knollsoft.Rectangle", file = "RectangleConfig.json", shape = Rectangle()\n')
 
 
 def make_helper_package(repo):
@@ -241,6 +281,7 @@ class BuildTest(ToolTestCase):
         self.repo.mkdir()
         (self.repo / "LICENSE").write_text("Rectangle's licence\n")
         make_helper_package(self.repo)
+        make_app_sources(self.repo)
         make_fake_xcode(self.dev_dir, self.xcode_log)
 
     def test_build_puts_the_signed_and_stripped_helper_into_the_app(self):
@@ -286,6 +327,60 @@ class BuildTest(ToolTestCase):
         self.assertEqual([t["CFBundleURLSchemes"] for t in info["CFBundleURLTypes"]], [["zectangle"]])
         self.assertEqual(info["CFBundleShortVersionString"], "2.0.6")
         self.assertEqual(info["CFBundleVersion"], "113")
+
+    def tables(self, language):
+        resources = self.repo / own_build.RELEASE_DERIVED_DATA / own_build.BUILT_APP / "Contents" / "Resources"
+        return [plistlib.loads((resources / f"{language}.lproj" / f"{name}.strings").read_bytes())
+                for name in ("Localizable", "Main")]
+
+    def test_every_language_names_the_app_zectangle_under_the_same_keys(self):
+        own_build.build(self.environ(), repo_root=self.repo)
+        self.assertEqual(self.tables("de"), [
+            {"About Rectangle": "Über Zectangle", "Undo": "Widerrufen",
+             'Let Rectangle do "%@"?': "Darf Zectangle „%1$@“ ausführen?",
+             'The Rectangle\n"menu"': 'The Zectangle\n"menu"'},
+            {"abc-12-xyz.title": "Zectangle beenden"}])
+
+    def test_a_text_that_a_language_lacks_is_filled_in_from_english(self):
+        own_build.build(self.environ(), repo_root=self.repo)
+        self.assertEqual(self.tables("en"), [
+            {"About Rectangle": "About Zectangle", "Undo": "Undo", 'Let Rectangle do "%@"?': 'Let Zectangle do "%@"?',
+             'The Rectangle\n"menu"': 'The Zectangle\n"menu"'},
+            {"abc-12-xyz.title": "Quit Zectangle"}])
+
+    def test_a_translated_name_becomes_the_name(self):
+        own_build.build(self.environ(), repo_root=self.repo)
+        localizable, main = self.tables("ar")
+        self.assertEqual(localizable["About Rectangle"], "حول Zectangle")
+        self.assertEqual(main, {"abc-12-xyz.title": "Zectangle"})
+
+    def test_a_literal_outside_the_tables_that_names_rectangle_stops_the_build(self):
+        with (self.repo / "Rectangle" / "View.swift").open("a") as file:
+            file.write('alert.title = "Rectangle is \\(state)"\n')
+        with self.assertRaisesRegex(own_build.OwnBuildError, r'View\.swift:7: "Rectangle is \\\(state\)"$'):
+            own_build.build(self.environ(), repo_root=self.repo)
+
+    def test_check_text_names_a_table_that_still_says_rectangle(self):
+        app = own_build.build(self.environ(), repo_root=self.repo)
+        table = app / "Contents" / "Resources" / "ar.lproj" / "Main.strings"
+        table.write_bytes(plistlib.dumps({"abc-12-xyz.title": "مستطيل"}))
+        with self.assertRaisesRegex(own_build.OwnBuildError, r"ar\.lproj/Main\.strings: 'abc-12-xyz\.title'"):
+            own_build.check_text(app, self.repo, self.environ())
+
+    def test_a_table_with_more_than_plain_text_stops_the_build(self):
+        path = self.dev_dir / "compiled" / "de.lproj" / "Localizable.strings"
+        path.write_bytes(plistlib.dumps({"%d windows": {"one": "ein Fenster"}}))
+        with self.assertRaisesRegex(own_build.OwnBuildError, "'%d windows', which is not plain text"):
+            own_build.build(self.environ(), repo_root=self.repo)
+
+    def test_text_of_a_deleted_swift_file_is_left_out(self):
+        (self.repo / "Rectangle" / "View.swift").unlink()
+        with self.assertRaisesRegex(own_build.OwnBuildError, "Xcode left no list of the app's text"):
+            own_build.build(self.environ(), repo_root=self.repo)
+
+    def test_the_app_carries_no_list_of_upstreams_connections(self):
+        app = own_build.build(self.environ(), repo_root=self.repo)
+        self.assertFalse((app / "Contents" / "Resources" / "InternetAccessPolicy.plist").exists())
 
     def test_build_shows_the_version_it_is_given(self):
         info = own_build.read_info(own_build.build(self.environ(), repo_root=self.repo, version="2.0.6.1"))
@@ -574,6 +669,7 @@ class ReleaseTest(ToolTestCase):
         project.write_text("MARKETING_VERSION = 2.0.6;\nMARKETING_VERSION = 2.0.6;\n")
         (self.repo / "LICENSE").write_text("licence\n")
         make_helper_package(self.repo)
+        make_app_sources(self.repo)
         (self.repo / ".gitignore").write_text("build/\n")
         self.commit(self.repo, "fork: first")
         self.git(self.repo, "push", "-q", "-u", "origin", "own-build")

@@ -23,7 +23,7 @@ enum DragHeading {
     }
 }
 
-/// The active snap mode as a drag sees it while Auto-Rectangle is on. It is the same mode with two
+/// The active snap mode as a drag sees it while Auto-Zones is on. It is the same mode with two
 /// additions: every window that the mouse has moved or resized is reported once the mouse lets go, and
 /// where the mode has no target of its own, the position learned for the dragged window is the target
 /// while the window is heading for it.

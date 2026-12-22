@@ -28,7 +28,7 @@ final class AutoRectangleTests: XCTestCase {
         override func unsnapRestore(windowId: CGWindowID, currentRect: CGRect, cursorLoc: CGPoint?) {}
     }
 
-    /// A mode with no target anywhere, so that the only target a drag can have is Auto-Rectangle's.
+    /// A mode with no target anywhere, so that the only target a drag can have is Auto-Zones'.
     private final class EmptyMode: SnapMode {
         let id = "test-empty"
         let displayName = "Test Empty"
@@ -123,7 +123,7 @@ final class AutoRectangleTests: XCTestCase {
         super.tearDown()
     }
 
-    /// An Auto-Rectangle over the test's directory, settings, clock and windows, as one made at launch.
+    /// An Auto-Zones over the test's directory, settings, clock and windows, as one made at launch.
     private func make() -> AutoRectangle {
         var observer = PlacementObserver.Environment()
         observer.positions = { [unowned self] in ObserverFixture.map(screen: self.screen) }
@@ -401,7 +401,7 @@ final class AutoRectangleTests: XCTestCase {
 
     // MARK: - Asking
 
-    /// An Auto-Rectangle set to Ask that has seen nine windows of the editor go to the right half.
+    /// An Auto-Zones set to Ask that has seen nine windows of the editor go to the right half.
     private func asking() -> AutoRectangle {
         configuration.setting = .ask
         let auto = make()
@@ -699,7 +699,7 @@ final class AutoRectangleTests: XCTestCase {
         return try XCTUnwrap(NSEvent(cgEvent: cgEvent))
     }
 
-    /// An Auto-Rectangle that has seen nine windows of the editor go to the right half, in a snap mode
+    /// An Auto-Zones that has seen nine windows of the editor go to the right half, in a snap mode
     /// with no targets of its own, and a manager holding a window of the editor that has begun to move.
     private func midDrag(setting: AutoRectangleSetting) throws -> (auto: AutoRectangle, manager: Manager, window: ObservedTestWindow) {
         let empty = EmptyMode()

@@ -2,7 +2,7 @@
 
 import Foundation
 
-/// How far Auto-Rectangle goes.
+/// How far Auto-Zones goes.
 enum AutoRectangleSetting: Int, CaseIterable {
     /// Nothing is watched, learned or placed.
     case off = 0
@@ -17,7 +17,7 @@ enum AutoRectangleSetting: Int, CaseIterable {
 }
 
 extension Defaults {
-    /// How far Auto-Rectangle goes: the raw value of `AutoRectangleSetting`.
+    /// How far Auto-Zones goes: the raw value of `AutoRectangleSetting`.
     static let autoRectangle = IntEnumDefault<AutoRectangleSetting>(key: "autoRectangle", defaultValue: .learnOnly)
 
     /// The id of the learning model in use, one of `LearningModels.registered`. Unset, it is decayed counts.
@@ -40,7 +40,7 @@ extension Defaults {
     static let autoRectangleAskModifiers = IntDefault(key: "autoRectangleAskModifiers", defaultValue: 1835008)
 }
 
-/// Auto-Rectangle's settings as they are read together.
+/// Auto-Zones' settings as they are read together.
 struct AutoRectangleConfiguration: Equatable {
     var setting: AutoRectangleSetting = .learnOnly
     var modelId: String = DecayedCountModel.modelId

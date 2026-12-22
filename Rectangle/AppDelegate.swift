@@ -182,23 +182,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         MacTilingDefaults.checkForBuiltInTiling(skipIfAlreadyNotified: true)
     }
     
-    func checkForConflictingApps() {
+    /// The name of the first of these running apps that also manages windows; own is never one of them.
+    static func conflictingApp(running bundleIds: [String], own: String? = Bundle.main.bundleIdentifier) -> String? {
         let conflictingAppsIds: [String: String] = [
             "com.divisiblebyzero.Spectacle": "Spectacle",
             "com.crowdcafe.windowmagnet": "Magnet",
             "com.hegenberg.BetterSnapTool": "BetterSnapTool",
-            "com.manytricks.Moom": "Moom"
+            "com.manytricks.Moom": "Moom",
+            "com.knollsoft.Rectangle": "Rectangle"
         ]
-        
+        return bundleIds.lazy.filter { $0 != own }.compactMap { conflictingAppsIds[$0] }.first
+    }
+
+    func checkForConflictingApps() {
         let runningApps = NSWorkspace.shared.runningApplications
-        for app in runningApps {
-            guard let bundleId = app.bundleIdentifier else { continue }
-            if let conflictingAppName = conflictingAppsIds[bundleId] {
-                AlertUtil.oneButtonAlert(question: "Potential window manager conflict: \(conflictingAppName)", text: "Since \(conflictingAppName) might have some overlapping behavior with Rectangle, it's recommended that you either disable or quit \(conflictingAppName).")
-                break
-            }
+        if let conflictingAppName = Self.conflictingApp(running: runningApps.compactMap(\.bundleIdentifier)) {
+            AlertUtil.oneButtonAlert(question: "Potential window manager conflict: \(conflictingAppName)", text: "Since \(conflictingAppName) might have some overlapping behavior with \(Bundle.main.appName), it's recommended that you either disable or quit \(conflictingAppName).")
         }
-        
     }
     
     /// certain applications have issues with the click listening done by the drag to snap feature
@@ -248,7 +248,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let displayNameString = displayNames.joined(separator: "\n")
         
         if !problemBundles.isEmpty {
-            AlertUtil.oneButtonAlert(question: "Known issues with installed applications", text: "\(displayNameString)\n\nThese applications have issues with the drag to screen edge to snap functionality in Rectangle.\n\nYou can either ignore the applications using the menu item in Rectangle, or disable drag to screen edge snapping in Rectangle preferences.")
+            AlertUtil.oneButtonAlert(question: "Known issues with installed applications", text: "\(displayNameString)\n\nThese applications have issues with the drag to screen edge to snap functionality in \(Bundle.main.appName).\n\nYou can either ignore the applications using the menu item in \(Bundle.main.appName), or disable drag to screen edge snapping in \(Bundle.main.appName) preferences.")
             Defaults.notifiedOfProblemApps.enabled = true
         }
     }

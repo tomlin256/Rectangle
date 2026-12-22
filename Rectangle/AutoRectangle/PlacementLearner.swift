@@ -126,7 +126,7 @@ final class PlacementLearner {
     }
 }
 
-/// The files Auto-Rectangle keeps: the observation log, and each learning model's state under its id.
+/// The files Auto-Zones keeps: the observation log, and each learning model's state under its id.
 struct LearningFiles {
     let directory: URL
     private let files: FileManager

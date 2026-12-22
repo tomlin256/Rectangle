@@ -51,6 +51,7 @@ extension LogWindowController {
         }
         
         windowController.window?.delegate = windowController
+        windowController.window?.title = "\(Bundle.main.appName) Logging"
         
         return windowController
     }

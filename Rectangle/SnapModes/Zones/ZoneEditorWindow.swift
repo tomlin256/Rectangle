@@ -275,7 +275,7 @@ final class ZoneEditorWindow: NSWindow {
     init(model: ZoneEditorModel, screen: NSScreen) {
         editorView = ZoneEditorView(model: model, screenFrame: screen.frame)
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        title = "Rectangle"
+        title = Bundle.main.appName
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false

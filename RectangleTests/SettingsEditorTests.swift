@@ -500,7 +500,7 @@ final class SettingsEditorViewTests: XCTestCase {
     func testWindowControllerHostsTheEditor() throws {
         let controller = SettingsEditorWindowController(model: SettingsEditorModel(notificationCenter: NotificationCenter()))
         let window = try XCTUnwrap(controller.window)
-        XCTAssertEqual(window.title, "Rectangle Settings Editor")
+        XCTAssertEqual(window.title, "\(Bundle.main.appName) Settings Editor")
         XCTAssertFalse(window.isReleasedWhenClosed)
         XCTAssertTrue(window.contentViewController is NSHostingController<SettingsEditorView>)
     }

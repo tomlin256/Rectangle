@@ -108,7 +108,7 @@ final class SnapPeekWindow: NSWindow {
 
     init(screen: NSScreen) {
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        title = "Rectangle"
+        title = Bundle.main.appName
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false

@@ -2,7 +2,7 @@
 
 Closes [tomlin256/zectangle#15](https://github.com/tomlin256/zectangle/issues/15).
 
-Status: approved, implemented and installed 2026-12-22; the check by hand is open.
+Status: approved, implemented, installed and checked by hand 2026-12-22; closed.
 
 ## Goal
 
@@ -84,4 +84,4 @@ Each step ends with the gate in `CLAUDE.md` passing, then a checkpoint commit an
 - Step 3: installed and running, signed with `Zectangle`, with the Accessibility grant in effect. It was first
   installed signed with another certificate, which macOS refused the grant; `install` copies the app that `build`
   made last and does not sign it again, so `RECTANGLE_SIGN_IDENTITY` has to be right at `build`.
-- Open: the check by hand of step 3, and then the issue's closing comment.
+- Checked by hand on the installed build on 2026-12-22, and it works.

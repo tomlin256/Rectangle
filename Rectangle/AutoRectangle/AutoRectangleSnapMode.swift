@@ -26,7 +26,7 @@ enum DragHeading {
 /// The active snap mode as a drag sees it while Auto-Zones is on. It is the same mode with two
 /// additions: every window that the mouse has moved or resized is reported once the mouse lets go, and
 /// where the mode has no target of its own, the position learned for the dragged window is the target
-/// while the window is heading for it.
+/// while the window is heading for it and the mode is not letting it drop free.
 final class AutoRectangleSnapMode: SnapMode {
 
     struct Hooks {
@@ -61,8 +61,8 @@ final class AutoRectangleSnapMode: SnapMode {
     var id: String { inner.id }
     var displayName: String { inner.displayName }
 
-    /// The inner mode's target where it has one. Elsewhere the offer, while the window heads for it. The
-    /// inner mode is never told of the offer as the prior target, which it did not give.
+    /// The inner mode's target where it has one. Elsewhere the offer, while the window heads for it,
+    /// unless the user has the inner mode drop the window where it is. The inner mode is never told of the offer as the prior target, which it did not give.
     func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? {
         let wasOffering = offering
         offering = false
@@ -70,6 +70,7 @@ final class AutoRectangleSnapMode: SnapMode {
         guard let dragged else { return nil }
         let start = self.start ?? cursor
         self.start = start
+        if let inner = inner as? SnapModeDroppingFree, inner.dropsFree { return nil }
         if !asked {
             asked = true
             offer = hooks.offer(dragged)

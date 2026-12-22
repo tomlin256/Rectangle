@@ -11,6 +11,13 @@ protocol SnapModeEditing: SnapMode {
     func beginEditing()
 }
 
+/// A snap mode in which the user can choose to drop a dragged window where it is.
+protocol SnapModeDroppingFree: SnapMode {
+    /// Whether the user has chosen that for a window released now. While true nothing else offers the window
+    /// a target either. Asked on mouse events, so it has to be cheap.
+    var dropsFree: Bool { get }
+}
+
 /// A snap mode with settings of its own to show in the Snap Areas pane while it is the active mode.
 protocol SnapModeSettingsProviding: SnapMode {
     func settingsSection() -> AnyView

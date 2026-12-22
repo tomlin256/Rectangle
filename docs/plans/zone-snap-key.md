@@ -57,7 +57,8 @@ Each step ends with the gate in `CLAUDE.md` passing, then a checkpoint commit an
    `SnapZoneEditorTests`: the picker tests extended to the action, its write, its import and each footer.
 2. **No Auto-Zones offer on a free drop.** `SnapModeCapabilities.swift`, `AutoRectangleSnapMode.swift`.
    Done: with Ask on, a drag that drops free toward a learned position gets no target.
-   Tests, `AutoRectangleAskTests`: `testNoOfferWhileTheModeDropsFree`, `testRectangleModeStillOffers`.
+   Tests, `AutoRectangleSnapModeTests` (in `AutoRectangleObserverTests.swift`): `testNoOfferWhileTheModeDropsFree`,
+   `testOnlyTheZonesModeDropsFree`; the tests there of a mode without the protocol cover that it still offers.
 3. **Install and check by hand.** `own_build.py install`; plain drag, Shift drag, Shift pressed and released with the
    mouse still, both choices and None, and the Rectangle mode. Then this doc's Outcome, a line in `zone-drop-free.md`
    pointing here, and the issue's closing comment. A release is a separate decision.

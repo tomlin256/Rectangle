@@ -763,7 +763,7 @@ final class AutoRectangleSnapModeTests: XCTestCase {
     }
 
     /// A mode with no target anywhere, which remembers the prior target it was told of.
-    private final class Empty: SnapMode {
+    private class Empty: SnapMode {
         let id = "empty"
         let displayName = "Empty"
         var priors: [SnapTarget?] = []
@@ -773,6 +773,11 @@ final class AutoRectangleSnapModeTests: XCTestCase {
             priors.append(prior)
             return offered
         }
+    }
+
+    /// A mode with no target anywhere, in which the user can choose to drop the window free.
+    private final class Free: Empty, SnapModeDroppingFree {
+        var dropsFree = true
     }
 
     private final class Manager: SnappingManager {}
@@ -842,7 +847,7 @@ final class AutoRectangleSnapModeTests: XCTestCase {
 
     /// A decorator over a mode with no targets, with the right half on offer for a window that starts on
     /// the left, and a drag of that window begun.
-    private func makeHarness(offering: Bool = true) throws -> Harness {
+    private func makeHarness(offering: Bool = true, inner: Empty = Empty()) throws -> Harness {
         let screen = try XCTUnwrap(NSScreen.screens.first)
         let map = ObserverFixture.map(screen: screen)
         var environment = PlacementObserver.Environment()
@@ -866,7 +871,6 @@ final class AutoRectangleSnapModeTests: XCTestCase {
         }
         hooks.declined = { [unowned self] in self.declined.append($0) }
         hooks.isPrimaryMouseButtonDown = { [unowned self] in self.mouseDown }
-        let inner = Empty()
         let mode = AutoRectangleSnapMode(inner, hooks: hooks)
         let drag = SnapDrag(manager: Manager(), windowId: 7, windowElement: element)
         mode.dragBegan(drag)
@@ -891,6 +895,28 @@ final class AutoRectangleSnapModeTests: XCTestCase {
         XCTAssertEqual(asked, 1, "the offer is asked for once in a drag")
         XCTAssertEqual(mode.previewRect(for: harness.right, window: Window(id: 7, rect: .zero), drag: harness.drag),
                        ObserverFixture.right, "the footprint is the inner mode's for that target")
+    }
+
+    func testNoOfferWhileTheModeDropsFree() throws {
+        let free = Free()
+        let harness = try makeHarness(inner: free)
+        for dx in [0, 200, 400] as [CGFloat] {
+            XCTAssertNil(harness.mode.target(at: cursor(dx), drag: harness.drag, prior: nil))
+        }
+        XCTAssertEqual(asked, 0)
+        free.dropsFree = false
+        XCTAssertEqual(harness.mode.target(at: cursor(400), drag: harness.drag, prior: nil), harness.right,
+                       "measured from where the drag began, not from where the choice changed")
+        free.dropsFree = true
+        XCTAssertNil(harness.mode.target(at: cursor(410), drag: harness.drag, prior: harness.right))
+        mouseDown = true
+        harness.mode.dragEnded()
+        XCTAssertTrue(declined.isEmpty, "no offer was showing")
+    }
+
+    func testOnlyTheZonesModeDropsFree() {
+        XCTAssertFalse(SnapModes.rectangle is SnapModeDroppingFree, "so the Rectangle mode's drags still get offers")
+        XCTAssertTrue(ZoneSnapMode.shared is SnapModeDroppingFree)
     }
 
     func testTheInnerModesTargetWins() throws {

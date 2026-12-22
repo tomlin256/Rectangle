@@ -177,7 +177,7 @@ struct AutoRectangleSection: View {
                 Text(transferProblem).foregroundStyle(.red)
             }
         } footer: {
-            Text("Learns where each application's windows come to rest. Ask offers that position for a new window, Always puts the window there, and both offer it while a window is dragged toward it. What is learned stays on this Mac.")
+            Text("Learns where each application's windows come to rest. Ask offers that position for a new window, Always puts the window there, and in the Rectangle mode both offer it while a window is dragged toward it. What is learned stays on this Mac.")
         }
         .onAppear { model.refresh() }
     }

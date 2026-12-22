@@ -12,8 +12,8 @@
 Commands:
     check    Xcode is present at DEVELOPER_DIR and RECTANGLE_SIGN_IDENTITY is in the keychain.
     build    The Release build with OWN_BUILD, made into build/release-macos-arm64/Own/Zectangle.app: this fork's
-             name, bundle identifier, URL scheme, credits and licences, signed with RECTANGLE_SIGN_IDENTITY and
-             verified.
+             name, bundle identifier, URL scheme, credits and licences, and the helper for AI assistants built
+             from mcp/, signed with RECTANGLE_SIGN_IDENTITY and verified.
     install  Quits a running Zectangle, replaces <applications>/Zectangle.app with the build and opens it. The
              first time, it also brings over the settings and learned data of an installed Rectangle and moves
              Rectangle.app to the Trash.
@@ -30,6 +30,7 @@ developer directory selected with xcode-select is never changed.
 
 import argparse
 import hashlib
+import json
 import os
 import plistlib
 import re
@@ -40,7 +41,9 @@ import tempfile
 from pathlib import Path
 
 DEFAULT_DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
-STRIP = Path("Toolchains") / "XcodeDefault.xctoolchain" / "usr" / "bin" / "strip"
+TOOLCHAIN_BIN = Path("Toolchains") / "XcodeDefault.xctoolchain" / "usr" / "bin"
+STRIP = TOOLCHAIN_BIN / "strip"
+SWIFT = TOOLCHAIN_BIN / "swift"
 SIGN_IDENTITY_VAR = "RECTANGLE_SIGN_IDENTITY"
 AD_HOC_IDENTITY = "-"
 DISPLAY_NAME = "Zectangle"
@@ -53,6 +56,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 RELEASE_DERIVED_DATA = Path("build") / "release-macos-arm64"
 XCODE_APP = Path("Build") / "Products" / "Release" / UPSTREAM_APP_NAME
 BUILT_APP = Path("Own") / APP_NAME
+HELPER_PACKAGE = Path("mcp")
+HELPER_BUILD = Path("build") / "mcp-release-macos-arm64"
+HELPER_NAME = "zectangle-mcp"
+HELPER_IN_APP = Path("Contents") / "Helpers" / HELPER_NAME
 DEFAULT_APPLICATIONS = Path("/Applications")
 FORK_REPO = "tomlin256/Rectangle"
 BUILD_BRANCH = "own-build"
@@ -279,6 +286,42 @@ def stamp_identity(app, version=None):
         plistlib.dump(info, file)
 
 
+def build_helper(environ, repo_root):
+    """Build the release zectangle-mcp from the packages mcp/Package.resolved pins; return the executable's path."""
+    command = [developer_dir(environ) / SWIFT, "build", "--package-path", repo_root / HELPER_PACKAGE,
+               "--scratch-path", repo_root / HELPER_BUILD, "-c", "release", "--arch", "arm64",
+               "--only-use-versions-from-resolved-file", "--product", HELPER_NAME]
+    env = xcode_env(environ)
+    run(command, env, f"the build of {HELPER_NAME}")
+    folder = run([*command, "--show-bin-path"], env, f"locating {HELPER_NAME}").strip()
+    helper = Path(folder) / HELPER_NAME
+    if not helper.is_file():
+        raise OwnBuildError(f"the build of {HELPER_NAME} succeeded but made no {helper}")
+    return helper
+
+
+def add_helper(app, helper, repo_root):
+    """Put the helper into app, with the licence and notice of every package it is resolved with."""
+    target = app / HELPER_IN_APP
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(helper, target)
+    resolved = repo_root / HELPER_PACKAGE / "Package.resolved"
+    try:
+        pins = json.loads(resolved.read_text(encoding="utf-8"))["pins"]
+        packages = [pin["location"].rstrip("/").rsplit("/", 1)[-1].removesuffix(".git") for pin in pins]
+    except (OSError, ValueError, KeyError) as error:
+        raise OwnBuildError(f"cannot read the packages in {resolved}: {error}") from error
+    licences = app / "Contents" / "Resources" / "Licenses"
+    licences.mkdir(parents=True, exist_ok=True)
+    for package in packages:
+        checkout = repo_root / HELPER_BUILD / "checkouts" / package
+        texts = [path for word in ("LICENSE", "NOTICE") for path in sorted(checkout.glob(f"{word}*"))]
+        if not any(path.name.startswith("LICENSE") for path in texts):
+            raise OwnBuildError(f"found no licence of {package}, which {HELPER_NAME} is built with, in {checkout}")
+        (licences / f"{HELPER_NAME} {package}.txt").write_text(
+            "\n".join(path.read_text(encoding="utf-8") for path in texts), encoding="utf-8")
+
+
 def add_notices(app, repo_root):
     """Put the About panel's credits and the licences of Rectangle and its packages into the app's resources."""
     resources = app / "Contents" / "Resources"
@@ -296,12 +339,13 @@ def add_notices(app, repo_root):
 
 
 def strip_symbols(app, environ):
-    """Strip debug and local symbols from the app's executable; they hold this checkout's absolute paths.
+    """Strip debug and local symbols from the app's executables; they hold this checkout's absolute paths.
 
     The symbols for reading a crash log stay in the Rectangle.app.dSYM beside Xcode's product.
     """
-    executable = app / "Contents" / "MacOS" / read_info(app)["CFBundleExecutable"]
-    run([developer_dir(environ) / STRIP, "-S", "-x", executable], xcode_env(environ), f"stripping {executable}")
+    for executable in (app / "Contents" / "MacOS" / read_info(app)["CFBundleExecutable"], app / HELPER_IN_APP):
+        if executable.exists():
+            run([developer_dir(environ) / STRIP, "-S", "-x", executable], xcode_env(environ), f"stripping {executable}")
 
 
 def sign(app, identity, environ):
@@ -338,6 +382,7 @@ def build(environ, repo_root=REPO_ROOT, version=None):
     run(["ditto", made, app], environ, f"copying {made} to {app}")
     stamp_identity(app, version)
     add_notices(app, repo_root)
+    add_helper(app, build_helper(environ, repo_root), repo_root)
     strip_symbols(app, environ)
     sign(app, identity, environ)
     verify_signature(app, environ)
@@ -526,14 +571,17 @@ def next_version(environ, repo, upstream):
     return f"{upstream}.{max(counters, default=0) + 1}"
 
 
-def check_publishable(app):
-    """Refuse an app that names a certificate from Apple anywhere, or needs a macOS the cask does not ask for."""
+def check_publishable(app, repo):
+    """Refuse an app that names a certificate from Apple or this checkout's path anywhere, or needs a macOS the
+    cask does not ask for."""
     for path in sorted(app.rglob("*")):
         if path.is_file() and not path.is_symlink():
             content = path.read_bytes()
             for name in APPLE_CERTIFICATE_NAMES:
                 if name in content:
                     raise OwnBuildError(f"{path} holds an {name.decode()} certificate's name, and with it its owner's")
+            if str(repo).encode() in content:
+                raise OwnBuildError(f"{path} holds the path {repo}")
     minimum = read_info(app).get("LSMinimumSystemVersion")
     if minimum != MINIMUM_MACOS:
         raise OwnBuildError(f"the app needs macOS {minimum}, and the cask says {MINIMUM_MACOS}: change MINIMUM_MACOS "
@@ -609,7 +657,7 @@ def release(environ, repo=REPO_ROOT, tap_remote=TAP_REMOTE):
     upstream = upstream_version(repo)
     version = next_version(environ, repo, upstream)
     app = build(environ, repo_root=repo, version=version)
-    check_publishable(app)
+    check_publishable(app, repo)
     archive = app.parent / archive_name(version)
     archive.unlink(missing_ok=True)
     run(["ditto", "-c", "-k", "--keepParent", app, archive], environ, f"archiving {app}")

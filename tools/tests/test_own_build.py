@@ -15,6 +15,7 @@ arguments; codesign, ditto and security are the real ones, and signing uses the 
 
 import contextlib
 import io
+import json
 import os
 import plistlib
 import shutil
@@ -61,6 +62,23 @@ def make_fake_xcode(dev_dir, log, version_text="Xcode 99.0\nBuild version 99A1",
     packages' checkouts under -derivedDataPath, as the real one does. Its strip runs the real one."""
     write_executable(dev_dir / own_build.STRIP,
                      '#!/bin/sh\nexec /usr/bin/env -u DEVELOPER_DIR /usr/bin/strip "$@"\n')
+    # Its swift builds a helper that holds the checkout's path in its symbols, as a real one does.
+    write_executable(
+        dev_dir / own_build.SWIFT,
+        "#!/bin/sh\n"
+        'while [ $# -gt 0 ]; do case "$1" in\n'
+        '  --package-path) package="$2"; shift;; --scratch-path) scratch="$2"; shift;;\n'
+        "  --show-bin-path) show=1;;\n"
+        "esac; shift; done\n"
+        'if [ "$show" ]; then echo "$scratch/products"; exit 0; fi\n'
+        'if [ -e "$package/broken" ]; then echo "fake compile error" >&2; exit 1; fi\n'
+        'mkdir -p "$scratch/products" "$scratch/checkouts/swift-sdk" "$scratch/checkouts/Yams"\n'
+        "echo 'static int helper(void) { return 0; } int main(void) { return helper(); }' > \"$scratch/main.c\"\n"
+        'env -u DEVELOPER_DIR clang -g -c "$scratch/main.c" -o "$scratch/main.o" || exit 1\n'
+        'env -u DEVELOPER_DIR clang -g "$scratch/main.o" -o "$scratch/products/zectangle-mcp" || exit 1\n'
+        'echo "the sdk licence" > "$scratch/checkouts/swift-sdk/LICENSE"\n'
+        'echo "the yams licence" > "$scratch/checkouts/Yams/LICENSE.txt"\n'
+        'echo "the yams notice" > "$scratch/checkouts/Yams/NOTICE.txt"\n')
     write_executable(
         dev_dir / "usr" / "bin" / "xcodebuild",
         "#!/bin/sh\n"
@@ -96,6 +114,15 @@ def make_fake_xcode(dev_dir, log, version_text="Xcode 99.0\nBuild version 99A1",
         "<key>CFBundlePackageType</key><string>APPL</string>\n"
         "</dict></plist>\n"
         "EOF\n")
+
+
+def make_helper_package(repo):
+    """The part of mcp/ that own_build.py reads: which packages the helper is resolved with."""
+    package = repo / "mcp"
+    package.mkdir()
+    (package / "Package.resolved").write_text(json.dumps({"pins": [
+        {"identity": "swift-sdk", "location": "https://example.com/swift-sdk"},
+        {"identity": "yams", "location": "https://example.com/Yams.git"}]}))
 
 
 def make_recorder(bin_dir, name, log):
@@ -213,7 +240,34 @@ class BuildTest(ToolTestCase):
         self.repo = self.root / "repo"
         self.repo.mkdir()
         (self.repo / "LICENSE").write_text("Rectangle's licence\n")
+        make_helper_package(self.repo)
         make_fake_xcode(self.dev_dir, self.xcode_log)
+
+    def test_build_puts_the_signed_and_stripped_helper_into_the_app(self):
+        app = own_build.build(self.environ(), repo_root=self.repo)
+        helper = app / "Contents" / "Helpers" / "zectangle-mcp"
+        built = self.repo / own_build.HELPER_BUILD / "products" / "zectangle-mcp"
+        self.assertIn(str(self.repo).encode(), built.read_bytes())
+        self.assertNotIn(str(self.repo).encode(), helper.read_bytes())
+        verify = subprocess.run(["codesign", "--verify", "--strict", str(helper)], capture_output=True)
+        self.assertEqual(verify.returncode, 0, verify.stderr)
+        details = subprocess.run(["codesign", "-dv", str(helper)], capture_output=True, text=True).stderr
+        self.assertIn("runtime", details)
+        self.assertEqual(subprocess.run([str(helper)]).returncode, 0)
+
+    def test_build_stops_when_the_helper_does_not_build(self):
+        (self.repo / "mcp" / "broken").touch()
+        with self.assertRaisesRegex(own_build.OwnBuildError, "the build of zectangle-mcp failed .*fake compile error"):
+            own_build.build(self.environ(), repo_root=self.repo)
+
+    def test_build_stops_when_a_package_of_the_helper_has_no_licence(self):
+        resolved = self.repo / "mcp" / "Package.resolved"
+        resolved.write_text(json.dumps({"pins": [{"location": "https://example.com/swift-log.git"}]}))
+        with self.assertRaisesRegex(own_build.OwnBuildError, "no licence of swift-log"):
+            own_build.build(self.environ(), repo_root=self.repo)
+        resolved.unlink()
+        with self.assertRaisesRegex(own_build.OwnBuildError, "cannot read the packages"):
+            own_build.build(self.environ(), repo_root=self.repo)
 
     def test_build_yields_a_bundle_that_codesign_signs_and_verifies(self):
         app = own_build.build(self.environ(), repo_root=self.repo)
@@ -242,7 +296,9 @@ class BuildTest(ToolTestCase):
         resources = own_build.build(self.environ(), repo_root=self.repo) / "Contents" / "Resources"
         self.assertEqual({p.name: p.read_text() for p in (resources / "Licenses").iterdir()},
                          {"Rectangle.txt": "Rectangle's licence\n", "Sparkle.txt": "the Sparkle licence\n",
-                          "MASShortcut.txt": "the MASShortcut licence\n"})
+                          "MASShortcut.txt": "the MASShortcut licence\n",
+                          "zectangle-mcp swift-sdk.txt": "the sdk licence\n",
+                          "zectangle-mcp Yams.txt": "the yams licence\n\nthe yams notice\n"})
         credits = (resources / "Credits.html").read_text()
         for name in ("Ryan Hanson", "Spectacle", "not affiliated"):
             self.assertIn(name, credits)
@@ -517,6 +573,7 @@ class ReleaseTest(ToolTestCase):
         project.parent.mkdir()
         project.write_text("MARKETING_VERSION = 2.0.6;\nMARKETING_VERSION = 2.0.6;\n")
         (self.repo / "LICENSE").write_text("licence\n")
+        make_helper_package(self.repo)
         (self.repo / ".gitignore").write_text("build/\n")
         self.commit(self.repo, "fork: first")
         self.git(self.repo, "push", "-q", "-u", "origin", "own-build")
@@ -644,12 +701,18 @@ class ReleaseTest(ToolTestCase):
         app = make_app(self.root / "Zectangle.app")
         (app / "Contents" / "MacOS" / "helper").write_bytes(b"\0\0Apple Development: x\0")
         with self.assertRaisesRegex(own_build.OwnBuildError, "helper holds an Apple Development: certificate's name"):
-            own_build.check_publishable(app)
+            own_build.check_publishable(app, self.repo)
+
+    def test_an_app_that_holds_the_checkouts_path_is_refused(self):
+        app = make_app(self.root / "Zectangle.app")
+        (app / "Contents" / "MacOS" / "helper").write_bytes(b"\0" + str(self.repo).encode() + b"/main.swift\0")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "helper holds the path"):
+            own_build.check_publishable(app, self.repo)
 
     def test_an_app_that_needs_another_macos_is_refused(self):
         app = make_app(self.root / "Zectangle.app")
         with self.assertRaisesRegex(own_build.OwnBuildError, "the app needs macOS None, and the cask says 14.0"):
-            own_build.check_publishable(app)
+            own_build.check_publishable(app, self.repo)
 
     def test_nothing_is_published_when_the_first_audit_fails(self):
         self.set_brew(failing="audit --cask --strict tomlin256/tap/zectangle")

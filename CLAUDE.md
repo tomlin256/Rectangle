@@ -33,6 +33,10 @@ The gate, run before every checkpoint commit:
         -derivedDataPath build/debug-macos-arm64 CODE_SIGN_IDENTITY=- \
         SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG OWN_BUILD'
     cd tools && pipenv run python -m unittest discover -s tests && pipenv run python own_build.py build
+    DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift test --package-path mcp \
+        --scratch-path build/mcp-debug-macos-arm64
+
+The three commands use separate build trees and can run at the same time.
 
 Invariants:
 
@@ -49,6 +53,12 @@ Invariants:
 - The app's name, bundle identifier (`io.github.tomlin256.zectangle`), URL scheme and version are stamped into the
   built app by `own_build.py`; the Xcode project keeps upstream's. Changing the identifier would cost each user
   their settings and the grant.
+- `mcp/` is the helper `zectangle-mcp`, a Swift package of its own that `own_build.py` puts into the app
+  (`docs/mcp.md`). It only passes calls on; `Rectangle/Control/` does the work. The two share the tool names and a
+  protocol version: raise `ControlRequestHandler.version` and `AppConnection.version` together when a request or a
+  reply changes shape. Its SDK is pinned to an exact version and `mcp/Package.resolved` is committed.
+- Control by assistants and window titles in what they list are off by default, and neither setting is in
+  `Defaults.extraArray`, so that importing a configuration cannot turn them on.
 - Upstream's GitHub workflow does not run in the fork, since a fork's workflows stay off until turned on in its
   Actions tab; the local gate is the only one.
 
@@ -82,7 +92,7 @@ Invariants:
   Debug app's, never the Release app's.
 - Updates come through Sparkle 2, whose updater `AppDelegate` creates at launch, from upstream's appcast
   (`SUFeedURL` and `SUPublicEDKey` in `Rectangle/Info.plist`).
-- Swift packages: MASShortcut (pinned to a revision) and Sparkle (2.x). `Package.resolved` is not committed.
+- Swift packages: MASShortcut (pinned to a revision) and Sparkle (2.x). Their `Package.resolved` is not committed.
 - Upstream's code and commit messages cite rxhanson/Rectangle's issues as a bare `#N`.
 
 ## Conventions

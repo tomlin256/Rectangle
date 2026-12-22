@@ -1,6 +1,6 @@
 # MCP server: control Zectangle from Claude or Copilot
 
-Closes [tomlin256/Rectangle#14](https://github.com/tomlin256/Rectangle/issues/14). Status: awaiting approval.
+Closes [tomlin256/Rectangle#14](https://github.com/tomlin256/Rectangle/issues/14). Status: approved and done 2026-12-22.
 
 **Goal:** Claude Code and GitHub Copilot can list windows and screens, and move any window, including one that is not
 in front. Each move reports where the window ended up.
@@ -53,6 +53,34 @@ Each code step ends with the full gate, a checkpoint commit and a push.
 - **Overlap:** the rebrand (tomlin256/Rectangle#13) may touch the same settings text and packaging code.
   tomlin256/Rectangle#7 can reuse step 2.
 
-## For you to decide
+## Decided
 
-- Titles off by default (my pick), or on? Off is more private, but two windows of one app are harder to tell apart.
+- Titles are off by default. Off is more private, but two windows of one app are harder to tell apart.
+
+## Outcome
+
+Done 2026-12-22, all six steps. The setup is in `docs/mcp.md`.
+
+- **Tried for real:** with the installed app, Claude Code 2.1.355 and Copilot CLI 1.0.128 each listed the windows and
+  moved a TextEdit window that was not in front; the frames they reported matched a separate listing. Copilot in
+  VS Code was not tried.
+- **Measured:** listing 13 windows took 92 ms and a move 0.15 to 0.4 s, settling included. Every window on screen was
+  listed. With the switch off there was no socket, and the helper said that control is off.
+- **The Accessibility grant** was kept when the installed release was replaced by the new build, since both are signed
+  with the same certificate.
+
+Changed from the plan:
+
+- **Order of measuring.** The grant belongs to the installed app, so the measurements planned for step 2 were made in
+  step 6, through the finished tools.
+- **Two defects found in step 6 and fixed there, with tests.** A frame or an undo that took a window to a taller
+  display left it short, because macOS holds its size to that of the display it leaves: the frame is now set again.
+  Position names said "display 1" for the display the tools number 0: a name no longer carries the display.
+- **Repeats do not cycle.** The same action asked for twice gives the same place, and the frame `restore` returns to
+  stays the one the user gave the window.
+- **Neither switch is exported or imported** with a configuration file.
+- **The release check** also refuses an app that holds the checkout's path.
+
+Not measured: windows on another Space, since each display of the test Mac had one Space, so the tool says that they
+may be missing; and moves with the experimental animations on, which are waited for but were only tested with
+stand-ins.

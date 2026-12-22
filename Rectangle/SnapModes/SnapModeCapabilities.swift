@@ -23,8 +23,8 @@ protocol SnapModeDroppingFree: SnapMode {
 protocol SnapModeSettingsProviding: SnapMode {
     /// The mode's sections of the pane's form. The pane's `SnapAreaViewModel` is in their environment.
     func settingsSection() -> AnyView
-
-    /// Whether a drag in this mode can be offered the position learned for its window, which the text under
-    /// the Auto-Zones setting then mentions.
-    var offersLearnedPositionInDrags: Bool { get }
 }
+
+/// A snap mode that Auto-Zones works in. In any other mode it learns, asks, offers and places nothing. The
+/// mode shows Auto-Zones' settings among its own.
+protocol SnapModeAutoPlacing: SnapMode {}

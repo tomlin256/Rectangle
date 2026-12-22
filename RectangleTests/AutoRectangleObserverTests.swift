@@ -915,7 +915,7 @@ final class AutoRectangleSnapModeTests: XCTestCase {
     }
 
     func testOnlyTheZonesModeDropsFree() {
-        XCTAssertFalse(SnapModes.rectangle is SnapModeDroppingFree, "so the Rectangle mode's drags still get offers")
+        XCTAssertFalse(SnapModes.rectangle is SnapModeDroppingFree)
         XCTAssertTrue(ZoneSnapMode.shared is SnapModeDroppingFree)
     }
 

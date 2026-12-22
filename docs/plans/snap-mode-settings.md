@@ -1,6 +1,6 @@
 # Snap modes: each mode supplies its own settings to the Snap Areas pane
 
-Closes [tomlin256/zectangle#21](https://github.com/tomlin256/zectangle/issues/21). Status: approved 2026-12-22, implemented and installed; the check by hand is open.
+Closes [tomlin256/zectangle#21](https://github.com/tomlin256/zectangle/issues/21). Status: approved 2026-12-22, part 1 implemented and installed; part 2, below, in progress.
 
 **Goal:** the pane shows the options every mode shares, plus whatever the active mode hands it. The pane holds no condition about a mode, and a new mode needs no edit to it.
 
@@ -44,3 +44,40 @@ Step 1 starts by copying this plan to `docs/plans/snap-mode-settings.md`, linkin
 - "Snap before reaching screen edges" is a section of its own, between the grids and the corner options.
 - A temporary test drew the pane in Snap Areas, Zones and Snap Areas again, with a landscape and a portrait display connected. Each mode showed its own options and none of the other's, the first and last pictures were identical, and the window went from 1330 to 888 points high and back.
 - Open: the same switch by hand in the installed app.
+
+## Part 2: the settings hook on `snap-modes`, and Auto-Zones in Zones only
+
+Status: approved 2026-12-22, in progress. It replaces the "Decided" section above: Auto-Zones is a part of Zones.
+
+**Goal:** the interface we could offer upstream includes each mode's settings, and Snap Areas shows nothing of Auto-Zones, because it does not run there.
+
+### Settings hook, on `snap-modes`
+
+- **In `SnapMode` itself:** `settingsSection()` with an empty default. The separate `SnapModeSettingsProviding` protocol goes away, and with it the cast.
+- **The mode picker's section draws it,** right under the picker, and resizes the window when the mode changes.
+- **Snap Areas' own section goes over:** both grids and "Snap before reaching screen edges". The corner options, the peek and Zones stay on `own-build`; the corner options are one added line there.
+- **`CLAUDE.md`:** a mode's settings section now counts as part of the interface. The peek and the editor still do not.
+
+### Auto-Zones in Zones only
+
+- **Its section moves into Zones' settings,** so the pane never decides whether to show it.
+- **It does not run in Snap Areas:** no learning, no question, no placing of new windows, no offers in drags. A mode opts in through a small protocol, which only Zones adopts.
+- **Changing mode takes effect at once,** from the picker, an assistant or an import. A question on screen is withdrawn.
+- **Nothing is lost:** the setting and everything learned stay on disk, including what was learned in Snap Areas.
+- **The footer** loses its sentence about drags for good, so `offersLearnedPositionInDrags` goes too.
+
+### Steps
+
+Each step ends with its tests passing, a commit and a push.
+
+1. **Auto-Zones, on `own-build`.** Tests: in Snap Areas nothing is learned, asked, placed or offered; switching to Zones starts it and switching back stops it, with the setting and files unchanged; its section appears only in Zones. Existing tests that run it over Snap Areas move to Zones or a stand-in mode that opts in; none is dropped. Full gate.
+2. **Hook, on `snap-modes`,** in a separate worktree so this checkout stays put. Tests: Snap Areas supplies its section, a made-up mode's section appears, a mode without one shows none, an unknown mode shows Snap Areas'. Upstream's own test command, without `OWN_BUILD`.
+3. **Merge into `own-build`** with `--no-ff`; remove the duplicates; update `CLAUDE.md` and the README's Auto-Zones entry. Full gate.
+4. **Check and close.** Draw the pane in both modes, install, and flip the picker by hand. Then close the issue.
+
+### Self-review
+
+- **Behavior change:** Auto-Zones is on ("Learn only") by default, so anyone using Snap Areas stops collecting data at the next update. The README will say it needs Zones.
+- **Offers during a drag become unreachable:** in Zones a drag has a zone or drops free. I would keep that code and its tests for a later mode with gaps between its targets; removing it is a separate cleanup.
+- **Merge conflicts are expected in step 3,** since the same options already moved on `own-build`. The tests from both branches decide whether the result is right.
+- **Nothing is sent upstream.** This only keeps the branch fit to offer. It is 5 commits behind `main`, and I would leave that for a normal sync.

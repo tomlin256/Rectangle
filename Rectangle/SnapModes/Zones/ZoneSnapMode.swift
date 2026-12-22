@@ -6,7 +6,7 @@ import SwiftUI
 /// display is shown in the peek meanwhile. `Defaults.snapZoneModifiers` and `Defaults.snapZoneKeyAction` say
 /// when a drag snaps; while it does not, it has no target and shows no zones, and the window drops where it is.
 final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapModeSettingsProviding,
-                          SnapModeDroppingFree {
+                          SnapModeDroppingFree, SnapModeAutoPlacing {
     static let shared = ZoneSnapMode()
 
     /// A display as the mode needs it. `usableFrame` is what the zones tile.
@@ -90,11 +90,11 @@ final class ZoneSnapMode: SnapMode, SnapPeekProviding, SnapModeEditing, SnapMode
         editor().begin()
     }
 
-    /// A drag here has a zone for its target or drops free, so it never gets an offer.
-    var offersLearnedPositionInDrags: Bool { false }
-
     func settingsSection() -> AnyView {
-        AnyView(ZoneSettingsSection(mode: self))
+        AnyView(Group {
+            ZoneSettingsSection(mode: self)
+            AutoRectangleSection()
+        })
     }
 
     func layout(of display: Display) -> ZoneLayout {

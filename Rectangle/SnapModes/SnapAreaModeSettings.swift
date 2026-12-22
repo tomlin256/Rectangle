@@ -3,9 +3,6 @@
 import SwiftUI
 
 extension RectangleSnapMode: SnapModeSettingsProviding {
-    /// Away from the edges a drag has no target, and there a learned position is offered.
-    var offersLearnedPositionInDrags: Bool { true }
-
     func settingsSection() -> AnyView {
         AnyView(SnapAreaModeSections())
     }

@@ -901,7 +901,6 @@ final class SnapPeekSettingsModelTests: XCTestCase {
     private final class MadeUpMode: SnapMode, SnapModeSettingsProviding {
         let id = "made-up"
         let displayName = "Made Up"
-        let offersLearnedPositionInDrags = false
         var drawn = 0
 
         func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? { nil }
@@ -931,12 +930,10 @@ final class SnapPeekSettingsModelTests: XCTestCase {
         let center = NotificationCenter()
         let model = SnapPeekSettingsModel(center: center)
         XCTAssertTrue(model.settingsProvider === SnapModes.rectangle, "the Rectangle mode, when none is set")
-        XCTAssertEqual(model.settingsProvider?.offersLearnedPositionInDrags, true)
 
         Defaults.snapMode.value = "zones"
         center.post(name: UserDefaults.didChangeNotification, object: nil)
         XCTAssertTrue(model.settingsProvider === ZoneSnapMode.shared, "follows the picker")
-        XCTAssertEqual(model.settingsProvider?.offersLearnedPositionInDrags, false)
         XCTAssertTrue(SnapPeekSettingsModel(center: center).settingsProvider === ZoneSnapMode.shared,
                       "read when the pane opens")
 
@@ -979,14 +976,15 @@ final class SnapPeekSettingsModelTests: XCTestCase {
         XCTAssertEqual(posts, 2, "the one above, and the pane's model passing it on once")
     }
 
-    func testAutoZonesFooterSpeaksOfDragsOnlyWithSnapAreas() {
-        let areas = AutoRectangleSection.footer(offersInDrags: true)
-        let zones = AutoRectangleSection.footer(offersInDrags: false)
-        XCTAssertTrue(areas.contains("while a window is dragged toward it"))
-        XCTAssertFalse(zones.contains("dragged"))
-        for footer in [areas, zones] {
-            XCTAssertTrue(footer.contains("Ask offers that position for a new window"))
-            XCTAssertTrue(footer.hasSuffix("What is learned stays on this Mac."))
+    /// SwiftUI gives no way to read what a view shows, so this looks at the types the views are made of.
+    func testOnlyTheZonesModeShowsAutoZones() {
+        let section = String(describing: AutoRectangleSection.self)
+        XCTAssertTrue(String(describing: ZoneSnapMode.shared.settingsSection()).contains(section))
+        XCTAssertTrue(String(describing: SnapModes.rectangle.settingsSection()).contains("SnapAreaModeSections"))
+        for body in [String(reflecting: SnapAreaModeSections.Body.self), String(reflecting: SnapModeExtraSections.Body.self),
+                     String(reflecting: SnapAreaSettingsView.Body.self)] {
+            XCTAssertTrue(body.contains("Section"), "the type is spelled out")
+            XCTAssertFalse(body.contains(section))
         }
     }
 

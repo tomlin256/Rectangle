@@ -29,7 +29,7 @@ final class AutoRectangleTests: XCTestCase {
     }
 
     /// A mode with no target anywhere, so that the only target a drag can have is Auto-Zones'.
-    private final class EmptyMode: SnapMode {
+    private final class EmptyMode: SnapMode, SnapModeAutoPlacing {
         let id = "test-empty"
         let displayName = "Test Empty"
         func target(at cursor: CGPoint, drag: SnapDrag, prior: SnapTarget?) -> SnapTarget? { nil }
@@ -105,6 +105,7 @@ final class AutoRectangleTests: XCTestCase {
         Defaults.windowSnapping.enabled = false
         Defaults.hapticFeedbackOnSnap.enabled = false
         Defaults.snapModifiers.value = 0
+        Defaults.snapMode.value = ZoneSnapMode.shared.id
         mouseDown = false
     }
 
@@ -288,6 +289,75 @@ final class AutoRectangleTests: XCTestCase {
         drag(window(9))
         scheduler.advance(by: rest)
         XCTAssertEqual(auto.learner?.log.observations.count, 2, "what was learned before is kept")
+    }
+
+    private func select(_ mode: SnapMode) {
+        Defaults.snapMode.value = mode.id
+        center.post(name: UserDefaults.didChangeNotification, object: nil)
+    }
+
+    func testInTheRectangleModeItDoesNothing() {
+        XCTAssertTrue(ZoneSnapMode.shared is SnapModeAutoPlacing)
+        XCTAssertFalse(SnapModes.rectangle is SnapModeAutoPlacing)
+        select(SnapModes.rectangle)
+        for setting in [AutoRectangleSetting.learnOnly, .ask, .always] {
+            configuration.setting = setting
+            let auto = make()
+            auto.start()
+            XCTAssertFalse(auto.isLearning, "\(setting)")
+            XCTAssertNil(auto.learner)
+            XCTAssertNil(auto.problem, "the mode is no fault to report")
+            XCTAssertNil(SnapModes.decorator, "a drag is Rectangle's alone")
+            drag(window(7))
+            center.post(name: .windowActionWillExecute, object: ExecutionParameters(.leftHalf, windowElement: window(8)))
+            scheduler.advance(by: 60)
+            auto.stop()
+        }
+        XCTAssertTrue(spy.attachedPids.isEmpty)
+        XCTAssertEqual(directoryReads, 0)
+        XCTAssertTrue(placements.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    func testChangingTheModeStopsAndStartsItAtOnce() throws {
+        let auto = asking()
+        let learned = try XCTUnwrap(auto.learner).log.observations
+        XCTAssertEqual(learned.count, 9)
+        open(20)
+        XCTAssertTrue(questions.isShowing)
+
+        select(SnapModes.rectangle)
+        XCTAssertFalse(questions.isShowing, "the question is taken back")
+        XCTAssertFalse(auto.isLearning)
+        XCTAssertNil(SnapModes.decorator)
+        let shown = questions.shown.count
+        drag(window(21))
+        center.post(name: .windowActionWillExecute, object: ExecutionParameters(.leftHalf, windowElement: window(22)))
+        open(23)
+        scheduler.advance(by: 60)
+        XCTAssertEqual(questions.shown.count, shown, "nothing is asked")
+        XCTAssertTrue(placements.isEmpty)
+        XCTAssertEqual(auto.learner?.log.observations, learned, "what was learned is kept, and nothing added")
+        XCTAssertEqual(configuration.setting, .ask)
+
+        select(ZoneSnapMode.shared)
+        XCTAssertTrue(auto.isLearning)
+        XCTAssertTrue(SnapModes.forDrags is AutoRectangleSnapMode)
+        open(24)
+        XCTAssertTrue(questions.isShowing, "it goes on from what it had learned")
+    }
+
+    func testAModeChosenLaterReadsTheFilesThen() {
+        select(SnapModes.rectangle)
+        let auto = make()
+        auto.start()
+        XCTAssertEqual(directoryReads, 0)
+        select(ZoneSnapMode.shared)
+        XCTAssertEqual(directoryReads, 1)
+        XCTAssertTrue(auto.isLearning)
+        XCTAssertEqual(spy.attachedPids, [100, 200])
+        center.post(name: UserDefaults.didChangeNotification, object: nil)
+        XCTAssertEqual(spy.attachedPids, [100, 200], "another setting's change starts nothing again")
     }
 
     func testADecoratorSetElsewhereIsLeftAlone() {

@@ -4,8 +4,8 @@ import Cocoa
 
 /// Auto-Zones: learns where each application's windows come to rest.
 ///
-/// It is a layer over the active snap mode, whichever that is: it has no snap mode of its own. What it
-/// learns stays in files on this Mac, keyed by bundle identifier, and holds no window title.
+/// It is a layer over the active snap mode, when that is one it works in (`SnapModeAutoPlacing`), and does
+/// nothing in any other: what was learned is kept until such a mode is active again. What it learns stays in files on this Mac, keyed by bundle identifier, and holds no window title.
 final class AutoRectangle {
     static let shared = AutoRectangle()
 
@@ -14,6 +14,7 @@ final class AutoRectangle {
         /// Where the files are kept; a throw here is a problem like an unreadable file.
         var directory: () throws -> URL = { try LearningFiles.standardDirectory() }
         var configuration: () -> AutoRectangleConfiguration = { .stored }
+        var activeMode: () -> SnapMode = { SnapModes.active }
         var types: () -> [LearningModelType] = { LearningModels.registered }
         var notificationCenter: NotificationCenter = .default
         var workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
@@ -54,6 +55,8 @@ final class AutoRectangle {
     /// Whether `SnapModes.decorator` is the one set here.
     private var decorates = false
     private var observers: [NSObjectProtocol] = []
+    /// The id of the mode that was active when the settings were read last.
+    private var modeId: String?
     private var pendingSave: UUID?
 
     init(environment: Environment = Environment()) {
@@ -65,7 +68,12 @@ final class AutoRectangle {
     }
 
     var isLearning: Bool {
-        learner != nil && configuration.setting.learns
+        learner != nil && mayLearn
+    }
+
+    /// Whether the setting and the active snap mode both allow it.
+    private var mayLearn: Bool {
+        configuration.setting.learns && environment.activeMode() is SnapModeAutoPlacing
     }
 
     /// Reads the files and starts watching, as the setting allows. Called once the app may use Accessibility.
@@ -76,6 +84,11 @@ final class AutoRectangle {
             Notification.Name.configImported.onPost(center: center) { [weak self] _ in self?.reload() },
             Notification.Name.windowActionWillExecute.onPost(center: center) { [weak self] notification in
                 self?.actionWillExecute(notification.object as? ExecutionParameters)
+            },
+            // The mode picker writes the snap mode with no notice of its own.
+            center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { [weak self] _ in
+                guard let self, self.environment.activeMode().id != self.modeId else { return }
+                self.reload()
             },
             center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
                 self?.saveNow()
@@ -135,7 +148,8 @@ final class AutoRectangle {
     func reload() {
         guard observer != nil else { return }
         configuration = environment.configuration()
-        if configuration.setting.learns {
+        modeId = environment.activeMode().id
+        if mayLearn {
             loadLearner()
         }
         if let learner, learner.log.capacity != configuration.logCapacity {

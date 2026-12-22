@@ -114,7 +114,7 @@ final class SnapPeekSettingsModel {
     }
 }
 
-/// What the Snap Areas pane shows below the mode picker: the active mode's own section, when it has one,
+/// What the Snap Areas pane shows below the mode picker: the active mode's own sections, when it has any,
 /// and the peek's settings.
 struct SnapModeExtraSections: View {
     @State private var model = SnapPeekSettingsModel()
@@ -139,7 +139,6 @@ struct SnapModeExtraSections: View {
         .onChange(of: model.activeModeId) { _, _ in
             Notification.Name.snapAreaSettingsNeedsResize.post()
         }
-        AutoRectangleSection(offersInDrags: model.settingsProvider?.offersLearnedPositionInDrags ?? false)
     }
 }
 

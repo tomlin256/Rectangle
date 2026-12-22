@@ -183,6 +183,8 @@ enum SettingsCatalog {
         .float(Defaults.autoRectangleProbability, 0.7),
         .float(Defaults.autoRectangleEvidence, 5),
         .int(Defaults.autoRectangleAskModifiers, 1835008),
+        .bool(Defaults.assistantControl),
+        .bool(Defaults.assistantWindowTitles),
         .optionalBool(Defaults.attemptMatchOnNextPrevDisplay),
         .optionalBool(Defaults.centerAcrossDisplays),
         .optionalBool(Defaults.altThirdCycle),

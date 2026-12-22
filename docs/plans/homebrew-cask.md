@@ -2,7 +2,7 @@
 
 Closes [tomlin256/Rectangle#12](https://github.com/tomlin256/Rectangle/issues/12).
 
-Status: approved 2026-12-22; in progress.
+Status: approved, released and closed 2026-12-22.
 
 **Goal:** `brew install --cask tomlin256/tap/zectangle` installs this fork under its own name, `brew upgrade`
 updates it, and one local command publishes a release.
@@ -57,9 +57,9 @@ Each code step ends with the full gate, a checkpoint commit and a push.
    overwrites nothing, a failed copy leaves the old app in place. Done when your settings are intact and a rebuild
    keeps the grant.
 4. **`release` command.** It refuses a dirty or unpushed `own-build`, an existing tag, an ad hoc identity, a
-   certificate name containing `@`, or a built app that holds an Apple certificate's name. It then builds, zips, creates the GitHub Release and writes the cask using the
-   checksum of the downloaded zip. Tests: each refusal, exact cask text, and nothing published after a failure,
-   using a fake `gh` and real git and `codesign`.
+   certificate name containing `@`, or a built app that holds an Apple certificate's name. It then builds, zips,
+   creates the GitHub Release and writes the cask using the checksum of the downloaded zip. Tests: each refusal,
+   exact cask text, and nothing published after a failure, using a fake `gh` and real git and `codesign`.
 5. **Tap publishing.** `release` runs `brew style` and `brew audit --cask --strict --online`, then commits the cask
    to `homebrew-tap`. Add a README section there. Tests: only our cask file changes, a rerun changes nothing, and a
    failed audit pushes nothing.
@@ -123,5 +123,14 @@ Filled in as the steps land.
 - v2.0.6.1 released and its cask published by `own_build.py release`; the tap's README documents it. `brew install
   --cask tomlin256/tap/zectangle` put it in `/Applications` on this Mac, quarantined, as expected of an app that is
   not notarized.
-- Still to check: the first open approved by hand, then v2.0.6.2 and `brew upgrade` with no new approval or grant,
-  and the tap's CI.
+- After one Open Anyway for v2.0.6.1, `brew upgrade --cask zectangle` to v2.0.6.2 kept the approval (the quarantine
+  flag stayed `01c1`) and the grant: Homebrew reopened the app, and `zectangle://` moved a window with no prompt.
+- A published cask reaches `brew update` some seconds after the push.
+
+### Last step (2026-12-22)
+
+- `CLAUDE.md` describes the identity, the certificate and the release commands.
+
+Left for later: the tap's CI for these casks, still queued for a macOS runner when this closed. The same style and
+strict audit, and the online audit, passed on this Mac before each cask was pushed. The rebrand of the app's own
+windows and icon is tomlin256/Rectangle#13.

@@ -98,3 +98,12 @@ Filled in as the steps land.
   tail in the file, and Xcode does not relink an unchanged app. `build` now deletes Xcode's product first, and
   `release` (step 4) refuses an app that holds an Apple certificate's name.
 - `build` strips the executable, whose debug symbols held this checkout's paths; it goes from 14.5 MB to 6.8 MB.
+
+### Step 3 (2026-12-22)
+
+- `install` brings Rectangle's settings and learned data over once and moves `Rectangle.app` to the Trash. On this
+  Mac the settings of both identifiers compared identical afterwards, and Zectangle started with Sparkle loaded.
+- The first real install stopped before changing anything: AppleScript does not compile a script that names an app
+  macOS has never seen, which a fake `osascript` cannot show. The tool now asks `lsappinfo` whether the app runs
+  before it sends a quit, and tests use the real `lsappinfo` and `osacompile` for this.
+- Still to check by hand: the Accessibility grant given once, and kept by a rebuild and reinstall.

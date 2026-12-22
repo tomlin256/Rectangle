@@ -14,7 +14,9 @@ Commands:
     build    The Release build with OWN_BUILD, made into build/release-macos-arm64/Own/Zectangle.app: this fork's
              name, bundle identifier, URL scheme, credits and licences, signed with RECTANGLE_SIGN_IDENTITY and
              verified.
-    install  Quits a running Zectangle, replaces <applications>/Zectangle.app with the build and opens it.
+    install  Quits a running Zectangle, replaces <applications>/Zectangle.app with the build and opens it. The
+             first time, it also brings over the settings and learned data of an installed Rectangle and moves
+             Rectangle.app to the Trash.
     sync     On a clean own-build: brings the fork's main up to rxhanson/Rectangle's with gh repo sync, fetches
              origin and merges origin/main. A conflict stops it with the merge left in progress.
 
@@ -65,16 +67,15 @@ based on Spectacle by Eric Czarny. It is not affiliated with or supported by eit
 # enforces, so without this entitlement dyld refuses the embedded Sparkle.framework and the app does not start.
 ENTITLEMENTS = {"com.apple.security.cs.disable-library-validation": True}
 
-# Quits the installed Zectangle if it runs, and waits up to 10 s for it to go.
-QUIT_SCRIPT = f"""
-if application id "{BUNDLE_ID}" is running then
-    tell application id "{BUNDLE_ID}" to quit
-    repeat 100 times
-        if application id "{BUNDLE_ID}" is not running then exit repeat
-        delay 0.1
-    end repeat
-    if application id "{BUNDLE_ID}" is running then error "Zectangle did not quit within 10 s"
-end if
+# Quits the app with the given bundle identifier, and waits up to 10 s for it to go. It does not compile when macOS
+# knows no app with that identifier.
+QUIT_SCRIPT = """
+tell application id "{bundle_id}" to quit
+repeat 100 times
+    if application id "{bundle_id}" is not running then exit repeat
+    delay 0.1
+end repeat
+if application id "{bundle_id}" is running then error "{bundle_id} did not quit within 10 s"
 """
 
 
@@ -268,11 +269,62 @@ def build(environ, repo_root=REPO_ROOT, version=None):
     return app
 
 
-def install(environ, app, applications=DEFAULT_APPLICATIONS):
+def quit_app(bundle_id, environ):
+    """Quit the app with bundle_id and wait for it to go; do nothing when it is not running."""
+    if not run(["lsappinfo", "find", f"bundleid={bundle_id}"], environ, f"looking for {bundle_id}").strip():
+        return
+    run(["osascript", "-e", QUIT_SCRIPT.format(bundle_id=bundle_id)], environ, f"quitting {bundle_id}")
+
+
+def read_defaults(domain, environ):
+    """The settings stored under domain as a dictionary, empty when there are none."""
+    return plistlib.loads(run(["defaults", "export", domain, "-"], environ, f"reading the settings of {domain}")
+                          .encode())
+
+
+def migrate(environ, support, old_id=UPSTREAM_BUNDLE_ID, new_id=BUNDLE_ID):
+    """Copy the settings and the Application Support folder of old_id to new_id; return whether it did.
+
+    Does nothing when new_id has settings already or old_id has none, so it never overwrites. old_id's own are
+    left as they are. Neither app may be running: a running app writes its settings back.
+    """
+    if read_defaults(new_id, environ):
+        return False
+    settings = read_defaults(old_id, environ)
+    if not settings:
+        return False
+    source, target = support / old_id, support / new_id
+    if source.is_dir() and not target.exists():
+        run(["ditto", source, target], environ, f"copying {source} to {target}")
+    with tempfile.TemporaryDirectory() as folder:
+        exported = Path(folder) / "settings.plist"
+        exported.write_bytes(plistlib.dumps(settings))
+        run(["defaults", "import", new_id, exported], environ, f"writing the settings of {new_id}")
+    if read_defaults(new_id, environ) != settings:
+        raise OwnBuildError(f"the settings of {new_id} are not those of {old_id} after copying them")
+    return True
+
+
+def replace_rectangle(environ, applications, home, old_id=UPSTREAM_BUNDLE_ID, new_id=BUNDLE_ID):
+    """Bring Rectangle's settings and data over to Zectangle and move Rectangle.app to the Trash, once.
+
+    Returns a line that says what was done, or None when Zectangle has settings or Rectangle.app is not installed.
+    """
+    rectangle = applications / UPSTREAM_APP_NAME
+    if not rectangle.is_dir() or read_defaults(new_id, environ):
+        return None
+    quit_app(old_id, environ)
+    copied = migrate(environ, home / "Library" / "Application Support", old_id, new_id)
+    run(["trash", rectangle], environ, f"moving {rectangle} to the Trash")
+    return f"{'copied' if copied else 'found no'} Rectangle settings; moved {rectangle} to the Trash"
+
+
+def install(environ, app, applications=DEFAULT_APPLICATIONS, before_opening=None):
     """Replace <applications>/Zectangle.app with app and open it.
 
     Refuses an app whose bundle identifier is not io.github.tomlin256.zectangle or whose signature fails
     `codesign --verify --deep --strict`. The installed app is left as it was until the copy is complete.
+    before_opening, when given, is called once the new app is in place and before it is opened.
     """
     app = Path(app)
     if not app.is_dir():
@@ -295,7 +347,11 @@ def install(environ, app, applications=DEFAULT_APPLICATIONS):
         shutil.rmtree(staged, ignore_errors=True)
         raise
 
-    run(["osascript", "-e", QUIT_SCRIPT], environ, "quitting the running Zectangle")
+    try:
+        quit_app(BUNDLE_ID, environ)
+    except OwnBuildError:
+        shutil.rmtree(staged, ignore_errors=True)
+        raise
     if target.exists():
         target.rename(retired)
     try:
@@ -305,6 +361,8 @@ def install(environ, app, applications=DEFAULT_APPLICATIONS):
             retired.rename(target)
         raise OwnBuildError(f"cannot move {staged} to {target}: {error}; the installed app is unchanged") from error
     shutil.rmtree(retired, ignore_errors=True)
+    if before_opening is not None:
+        before_opening()
     run(["open", target], environ, f"opening {target}")
     return target
 
@@ -360,7 +418,12 @@ def main(argv=None, environ=None):
         elif args.command == "build":
             print(build(environ))
         elif args.command == "install":
-            print(install(environ, args.app, args.applications))
+            def bring_over():
+                done = replace_rectangle(environ, args.applications, Path.home())
+                if done:
+                    print(done)
+
+            print(install(environ, args.app, args.applications, before_opening=bring_over))
         elif args.command == "sync":
             print(sync(environ))
     except OwnBuildError as error:

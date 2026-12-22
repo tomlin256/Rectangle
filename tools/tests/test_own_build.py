@@ -9,7 +9,7 @@
 
 """Tests for own_build.py, against real files in temporary directories.
 
-xcodebuild, osascript and open are fakes that do the observable part of their work and record their
+xcodebuild, osascript, open and trash are fakes that do the observable part of their work and record their
 arguments; codesign, ditto and security are the real ones, and signing uses the ad hoc identity '-'.
 """
 
@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -115,6 +116,7 @@ class ToolTestCase(unittest.TestCase):
         self.commands_log = self.root / "commands.log"
         make_recorder(self.bin, "osascript", self.commands_log)
         make_recorder(self.bin, "open", self.commands_log)
+        self.set_running(own_build.BUNDLE_ID)
 
     def tearDown(self):
         for path in self.root.rglob("*"):
@@ -127,6 +129,11 @@ class ToolTestCase(unittest.TestCase):
                own_build.SIGN_IDENTITY_VAR: "-"}
         env.update(extra)
         return {key: value for key, value in env.items() if value is not None}
+
+    def set_running(self, *bundle_ids):
+        """A fake lsappinfo to which only these apps are running."""
+        cases = "".join(f"  bundleid={bundle_id}) echo ASN:0x0-0x1: ;;\n" for bundle_id in bundle_ids)
+        write_executable(self.bin / "lsappinfo", f'#!/bin/sh\ncase "$2" in\n{cases}  *) ;;\nesac\n')
 
     def commands(self):
         return self.commands_log.read_text().splitlines() if self.commands_log.exists() else []
@@ -325,6 +332,42 @@ class InstallTest(ToolTestCase):
         self.assertIn('application id "io.github.tomlin256.zectangle"', commands[0])
         self.assertEqual(commands[1], f"open {self.installed}")
 
+    def test_install_sends_no_quit_to_an_app_that_is_not_running(self):
+        self.set_running()
+        app = make_app(self.root / "build" / "Zectangle.app")
+        ad_hoc_sign(app)
+        own_build.install(self.environ(), app, self.applications)
+        self.assertEqual(self.commands(), [f"open {self.installed}"])
+
+    def test_an_app_unknown_to_macos_is_found_not_running_by_the_real_lsappinfo(self):
+        (self.bin / "lsappinfo").unlink()
+        own_build.quit_app(f"io.github.tomlin256.never-installed-{uuid.uuid4().hex}", self.environ())
+        self.assertEqual(self.commands(), [])
+
+    def test_the_quit_script_compiles_for_an_app_macos_knows(self):
+        script = own_build.QUIT_SCRIPT.format(bundle_id="com.apple.finder")
+        compiled = subprocess.run(["/usr/bin/osacompile", "-o", str(self.root / "quit.scpt"), "-e", script],
+                                  capture_output=True, text=True)
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
+
+    def test_an_app_that_does_not_quit_stops_the_install_with_the_old_bundle_in_place(self):
+        write_executable(self.bin / "osascript", "#!/bin/sh\necho 'did not quit within 10 s' >&2\nexit 1\n")
+        app = make_app(self.root / "build" / "Zectangle.app")
+        ad_hoc_sign(app)
+        with self.assertRaisesRegex(own_build.OwnBuildError, "did not quit within 10 s"):
+            own_build.install(self.environ(), app, self.applications)
+        self.assertEqual(self.marker(), "old")
+        self.assertEqual([p.name for p in self.applications.iterdir()], ["Zectangle.app"])
+
+    def test_install_calls_before_opening_with_the_new_app_in_place_and_not_yet_open(self):
+        app = make_app(self.root / "build" / "Zectangle.app", marker="new")
+        ad_hoc_sign(app)
+        seen = []
+        own_build.install(self.environ(), app, self.applications,
+                          before_opening=lambda: seen.append((self.marker(), len(self.commands()))))
+        self.assertEqual(seen, [("new", 1)])
+        self.assertTrue(self.commands()[-1].startswith("open "))
+
     def test_install_into_an_empty_applications_folder(self):
         shutil.rmtree(self.installed)
         app = make_app(self.root / "build" / "Zectangle.app")
@@ -363,6 +406,76 @@ class InstallTest(ToolTestCase):
         with self.assertRaisesRegex(own_build.OwnBuildError, "run `own_build.py build` first"):
             own_build.install(self.environ(), self.root / "missing" / "Zectangle.app", self.applications)
         self.assertEqual(self.marker(), "old")
+
+
+class ReplaceRectangleTest(ToolTestCase):
+    """The real `defaults`, on two domains made for each test and deleted after it."""
+
+    def setUp(self):
+        super().setUp()
+        unique = uuid.uuid4().hex
+        self.old_id = f"io.github.tomlin256.zectangle-test.old-{unique}"
+        self.new_id = f"io.github.tomlin256.zectangle-test.new-{unique}"
+        self.home = self.root / "home"
+        self.support = self.home / "Library" / "Application Support"
+        self.trash = self.root / "Trash"
+        write_executable(self.bin / "trash", f'#!/bin/sh\nexec mv "$1" "{self.trash}/"\n')
+        self.applications = self.root / "Applications"
+        for folder in (self.support, self.trash, self.applications):
+            folder.mkdir(parents=True)
+        self.set_running(self.old_id)
+        self.rectangle = make_app(self.applications / "Rectangle.app", bundle_id=self.old_id, marker="old")
+        self.write(self.old_id, {"gapSize": 7, "zones": b"\x00\x01", "names": ["a", "b"]})
+        learned = self.support / self.old_id / "Auto-Rectangle"
+        learned.mkdir(parents=True)
+        (learned / "observations.json").write_text("[1]")
+
+    def tearDown(self):
+        for domain in (self.old_id, self.new_id):
+            subprocess.run(["defaults", "delete", domain], capture_output=True)
+            # `defaults delete` empties a domain and leaves its file.
+            (Path.home() / "Library" / "Preferences" / f"{domain}.plist").unlink(missing_ok=True)
+        super().tearDown()
+
+    def write(self, domain, settings):
+        file = self.root / "write.plist"
+        file.write_bytes(plistlib.dumps(settings))
+        subprocess.run(["defaults", "import", domain, str(file)], check=True, capture_output=True)
+
+    def replace(self):
+        return own_build.replace_rectangle(self.environ(), self.applications, self.home, self.old_id, self.new_id)
+
+    def test_settings_and_learned_data_come_over_and_the_originals_stay(self):
+        before = own_build.read_defaults(self.old_id, self.environ())
+        self.assertIn("copied Rectangle settings", self.replace())
+        self.assertEqual(before["gapSize"], 7)
+        self.assertEqual(own_build.read_defaults(self.new_id, self.environ()), before)
+        self.assertEqual(own_build.read_defaults(self.old_id, self.environ()), before)
+        for domain in (self.old_id, self.new_id):
+            self.assertEqual((self.support / domain / "Auto-Rectangle" / "observations.json").read_text(), "[1]")
+        self.assertFalse(self.rectangle.exists())
+        self.assertTrue((self.trash / "Rectangle.app" / "Contents" / "Info.plist").exists())
+        self.assertIn(f'application id "{self.old_id}"', self.commands()[0])
+
+    def test_a_second_run_overwrites_nothing(self):
+        self.replace()
+        self.write(self.new_id, {"gapSize": 9})
+        make_app(self.rectangle, bundle_id=self.old_id)
+        self.assertIsNone(self.replace())
+        self.assertEqual(own_build.read_defaults(self.new_id, self.environ())["gapSize"], 9)
+        self.assertTrue(self.rectangle.exists())
+
+    def test_nothing_happens_when_rectangle_is_not_installed(self):
+        shutil.rmtree(self.rectangle)
+        self.assertIsNone(self.replace())
+        self.assertEqual(own_build.read_defaults(self.new_id, self.environ()), {})
+
+    def test_a_failed_copy_leaves_rectangle_in_place_and_zectangle_without_settings(self):
+        write_executable(self.bin / "ditto", "#!/bin/sh\necho 'no space' >&2\nexit 1\n")
+        with self.assertRaisesRegex(own_build.OwnBuildError, "copying .*no space"):
+            self.replace()
+        self.assertTrue(self.rectangle.exists())
+        self.assertEqual(own_build.read_defaults(self.new_id, self.environ()), {})
 
 
 class SyncTest(unittest.TestCase):

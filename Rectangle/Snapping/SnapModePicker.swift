@@ -23,6 +23,9 @@ final class SnapModePickerModel {
         }
     }
 
+    /// The mode that runs for `selectedId`: the Rectangle mode for an id no registered mode has.
+    var selectedMode: SnapMode { SnapModes.mode(withId: selectedId) ?? SnapModes.rectangle }
+
     /// With one mode there is nothing to choose.
     var isShown: Bool { options.count > 1 }
 
@@ -59,7 +62,8 @@ final class SnapModePickerModel {
     }
 }
 
-/// The section of the Snap Areas settings that chooses the snap mode; empty when there is one mode.
+/// The part of the Snap Areas settings that depends on the snap mode: the section that chooses the mode, left
+/// out when there is one mode, and the sections the chosen mode supplies.
 struct SnapModeSection: View {
     @State private var model = SnapModePickerModel()
 
@@ -72,6 +76,10 @@ struct SnapModeSection: View {
                     }
                 }
             }
+            .onChange(of: model.selectedId) { _, _ in
+                Notification.Name.snapAreaSettingsNeedsResize.post()
+            }
         }
+        model.selectedMode.settingsSection()
     }
 }

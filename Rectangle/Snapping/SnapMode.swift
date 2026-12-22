@@ -1,6 +1,6 @@
 /// SnapMode.swift
 
-import Cocoa
+import SwiftUI
 
 /// Where a dragged window would go if it were released now.
 /// Two targets that are equal are the same target: the preview and the haptic tap are not repeated.
@@ -77,6 +77,10 @@ protocol SnapMode: AnyObject {
 
     /// The mouse has let go of a window it resized. `drag` is that window; no `dragBegan` announced it.
     func windowResized(_ drag: SnapDrag)
+
+    /// The mode's own sections of the Snap Areas settings, shown below the mode picker while the mode is the
+    /// one picked. The pane's `SnapAreaViewModel` is in their environment.
+    func settingsSection() -> AnyView
 }
 
 extension SnapMode {
@@ -90,6 +94,8 @@ extension SnapMode {
     func dragEnded() {}
 
     func windowResized(_ drag: SnapDrag) {}
+
+    func settingsSection() -> AnyView { AnyView(EmptyView()) }
 }
 
 /// The snap modes this build has, and the one in use.

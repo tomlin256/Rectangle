@@ -219,13 +219,10 @@ final class SnapAreaViewModel {
 struct SnapAreaSettingsView: View {
     @State private var viewModel = SnapAreaViewModel()
 
-    private var landscapeHeaderTitle: String {
-        viewModel.isPortraitConnected ? String(localized: "Landscape Snap Areas") : String(localized: "Snap Areas")
-    }
-    
     var body: some View {
         Form {
             SnapModeSection()
+                .environment(viewModel)
 
             // General Toggles
             Section {
@@ -256,30 +253,8 @@ struct SnapAreaSettingsView: View {
                     }
                 }
                 
-                Toggle("Snap before reaching screen edges", isOn: $viewModel.snapBeforeReachingEdges)
-
                 if viewModel.showMissionControlDragging {
                     Toggle("Prevent Mission Control from triggering while dragging", isOn: $viewModel.preventMissionControlDragging)
-                }
-            }
-            
-            // Landscape Inline Section
-            Section {
-                SnapAreaGridView(viewModel: viewModel, orientation: .landscape)
-            } header: {
-                Label(landscapeHeaderTitle, systemImage: "rectangle.inset.filled")
-                    .font(.headline)
-            }
-            
-            // Portrait Inline Section (Wrapped in Group for proper Form structural updates)
-            Group {
-                if viewModel.isPortraitConnected {
-                    Section {
-                        SnapAreaGridView(viewModel: viewModel, orientation: .portrait)
-                    } header: {
-                        Label("Portrait Snap Areas", systemImage: "rectangle.portrait.inset.filled")
-                            .font(.headline)
-                    }
                 }
             }
         }

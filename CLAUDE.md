@@ -1,23 +1,28 @@
 # CLAUDE.md — Rectangle (own build)
 
 This repository is a public fork of [rxhanson/Rectangle](https://github.com/rxhanson/Rectangle), the macOS window
-manager (MIT License, `LICENSE`). It exists for an own build: Rectangle built from the `own-build` branch and run on
-one Mac in place of upstream's release, with upstream merged in as it moves. It never publishes a build, a release
-or an update feed, and it sends nothing upstream.
+manager (MIT License, `LICENSE`). It exists for an own build, Zectangle: Rectangle built from the `own-build` branch
+under its own name, with upstream merged in as it moves. It is released as this fork's GitHub Releases and as the
+cask `zectangle` in [tomlin256/homebrew-tap](https://github.com/tomlin256/homebrew-tap). It has no update feed, and
+it sends nothing upstream.
 
 This repository is public and stands alone: its files, issues and commit messages describe this fork and upstream
 Rectangle, and nothing else.
 
 `docs/plans/own-build.md` ([tomlin256/Rectangle#1](https://github.com/tomlin256/Rectangle/issues/1)) set up the
-build, the gate and the sync with upstream below.
+build, the gate and the sync with upstream below; `docs/plans/homebrew-cask.md`
+([tomlin256/Rectangle#12](https://github.com/tomlin256/Rectangle/issues/12)) set up the identity and the releases.
 
 ## Build and gate
 
 `tools/own_build.py` (Python standard library, run with `cd tools && pipenv run python own_build.py <command>`):
 
-- `check`, `build`, `install`: the Release build with `OWN_BUILD` into `build/release-macos-arm64`, signed with
-  `RECTANGLE_SIGN_IDENTITY` (a code-signing identity's name or SHA-1 hash, from
-  `security find-identity -v -p codesigning`, never committed), installed as `/Applications/Rectangle.app`.
+- `check`, `build`, `install`: the Release build with `OWN_BUILD` into `build/release-macos-arm64`, made into
+  `Own/Zectangle.app` there, signed with `RECTANGLE_SIGN_IDENTITY` (a code-signing identity's name or SHA-1 hash,
+  from `security find-identity -p codesigning`; `Zectangle` for this fork's) and installed as
+  `/Applications/Zectangle.app`.
+- `release`: from a clean, pushed `own-build`, the next version (upstream's and a counter, `2.0.6.1`) as a GitHub
+  Release and as the cask. `cask --version` publishes the cask alone when that part of a release failed.
 - `sync`: on a clean `own-build`, `gh repo sync` of `main`, then a merge of `origin/main`; a conflict is left in
   progress for you.
 
@@ -35,11 +40,15 @@ Invariants:
   shows no update controls. `RectangleTests/OwnBuildTests.swift` fails when the tests are built without it.
   `OWN_BUILD` fences only the updater and its controls; the fork's other code is unfenced.
 - The Accessibility grant (on macOS 27.2, Privacy & Security, "Device Control and Data Access") belongs to the
-  installed app only. Signing every build with the same certificate keeps it across rebuilds; an ad hoc signature
-  would lose it. The Debug test host (`com.knollsoft.Rectangle.debug`) must never hold it: with it, four upstream
-  tests fail on every run. `tccutil reset Accessibility com.knollsoft.Rectangle.debug` removes it.
-- The Apple Development certificate needs Apple's WWDR G3 intermediate in the keychain to count as valid, and
-  expires a year after it was made; `check` then fails, naming the identity.
+  installed app only. Signing every build with the same certificate keeps it across rebuilds and upgrades; an ad hoc
+  signature would lose it. The Debug test host (`com.knollsoft.Rectangle.debug`) must never hold it: with it, four
+  upstream tests fail on every run. `tccutil reset Accessibility com.knollsoft.Rectangle.debug` removes it.
+- Every release is signed with the one self-signed certificate `Zectangle` (it expires in December 2036), whose key
+  is in the maintainer's keychain and never on GitHub. With another certificate, each user has to approve the app
+  and give it the Accessibility grant again. An Apple certificate never signs a release: its name holds an email.
+- The app's name, bundle identifier (`io.github.tomlin256.zectangle`), URL scheme and version are stamped into the
+  built app by `own_build.py`; the Xcode project keeps upstream's. Changing the identifier would cost each user
+  their settings and the grant.
 - Upstream's GitHub workflow does not run in the fork, since a fork's workflows stay off until turned on in its
   Actions tab; the local gate is the only one.
 

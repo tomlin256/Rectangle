@@ -117,3 +117,11 @@ Filled in as the steps land.
   released already. It runs Homebrew's audit twice: before the release on the local archive, and after it with
   `--online` on the archive as downloaded.
 - 60 tool tests. Homebrew's own style and strict audit pass the cask.
+
+### Step 6 (2026-12-22)
+
+- v2.0.6.1 released and its cask published by `own_build.py release`; the tap's README documents it. `brew install
+  --cask tomlin256/tap/zectangle` put it in `/Applications` on this Mac, quarantined, as expected of an app that is
+  not notarized.
+- Still to check: the first open approved by hand, then v2.0.6.2 and `brew upgrade` with no new approval or grant,
+  and the tap's CI.

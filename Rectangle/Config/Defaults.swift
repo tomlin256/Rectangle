@@ -195,6 +195,7 @@ class Defaults {
         sizeOffset,
         widthStepSize,
         unsnapRestore,
+        unsnapRestoreFromSizeChange,
         curtainChangeSize,
         smallerShrinksMaximizedHeight,
         relaunchOpensMenu,

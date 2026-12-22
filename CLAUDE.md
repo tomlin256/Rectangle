@@ -1,4 +1,4 @@
-# CLAUDE.md — Rectangle (own build)
+# CLAUDE.md — Zectangle
 
 This repository is a public fork of [rxhanson/Rectangle](https://github.com/rxhanson/Rectangle), the macOS window
 manager (MIT License, `LICENSE`). It exists for an own build, Zectangle: Rectangle built from the `own-build` branch
@@ -9,9 +9,12 @@ it sends nothing upstream.
 This repository is public and stands alone: its files, issues and commit messages describe this fork and upstream
 Rectangle, and nothing else.
 
-`docs/plans/own-build.md` ([tomlin256/Rectangle#1](https://github.com/tomlin256/Rectangle/issues/1)) set up the
+`docs/plans/own-build.md` ([tomlin256/zectangle#1](https://github.com/tomlin256/zectangle/issues/1)) set up the
 build, the gate and the sync with upstream below; `docs/plans/homebrew-cask.md`
-([tomlin256/Rectangle#12](https://github.com/tomlin256/Rectangle/issues/12)) set up the identity and the releases.
+([tomlin256/zectangle#12](https://github.com/tomlin256/zectangle/issues/12)) set up the identity and the releases;
+`docs/plans/rebrand.md` ([tomlin256/zectangle#13](https://github.com/tomlin256/zectangle/issues/13)) the wording, the
+icon and the repository's name. It was `tomlin256/Rectangle`, which older text still cites and GitHub redirects as long
+as no repository of that name is made.
 
 ## Build and gate
 
@@ -53,6 +56,9 @@ Invariants:
 - The app's name, bundle identifier (`io.github.tomlin256.zectangle`), URL scheme and version are stamped into the
   built app by `own_build.py`; the Xcode project keeps upstream's. Changing the identifier would cost each user
   their settings and the grant.
+- No upstream string table is edited: `own_build.py` renames the app in the built ones, whose keys go on saying
+  Rectangle. Text written in the code takes the name from `Bundle.main.appName`. `build` stops at a text that would
+  show Rectangle as the app's name; one that is meant to stay goes in `KEPT_LITERALS`.
 - `mcp/` is the helper `zectangle-mcp`, a Swift package of its own that `own_build.py` puts into the app
   (`docs/mcp.md`). It only passes calls on; `Rectangle/Control/` does the work. The two share the tool names and a
   protocol version: raise `ControlRequestHandler.version` and `AppConnection.version` together when a request or a
@@ -64,11 +70,11 @@ Invariants:
 
 ## Branches
 
-- `main` mirrors rxhanson/Rectangle's `main`. It moves only by `gh repo sync tomlin256/Rectangle --branch main`, a
+- `main` mirrors rxhanson/Rectangle's `main`. It moves only by `gh repo sync tomlin256/zectangle --branch main`, a
   fast-forward on GitHub; nothing is committed to it.
-- `own-build` is `main` plus this fork's work: this file, `docs/`, the block at the end of `.gitignore`, and any
-  change to the app. Work is committed and pushed here. Upstream arrives by merging `origin/main` into it, never by
-  a rebase, since the branch is published.
+- `own-build`, the default branch, is `main` plus this fork's work: this file, `docs/`, the block at the end of
+  `.gitignore`, and any change to the app. Work is committed and pushed here. Upstream arrives by merging
+  `origin/main` into it, never by a rebase, since the branch is published.
 - `snap-modes` is `main` plus the snap mode interface only (`Rectangle/Snapping/SnapMode.swift`,
   `RectangleSnapMode.swift`, `SnapModePicker.swift`, their tests, and the edits they need in upstream's files),
   kept fit to offer upstream. Nothing else of this fork goes on it: no `OWN_BUILD`, no `docs/`, no `tools/`, no
@@ -79,7 +85,7 @@ Invariants:
   section) is a protocol in that folder, so the interface's files stay as they are on `snap-modes`.
 - An upstream file is edited only when a change needs it, and as little as it needs, since each edit can conflict
   at the next merge.
-  `README.md` stays upstream's.
+  `README.md` stays upstream's; this fork's is `.github/README.md`, which GitHub shows first.
 
 ## Upstream Rectangle
 
@@ -100,9 +106,9 @@ Invariants:
 - A plan is `docs/plans/<name>.md`, one per non-trivial change, linked both ways with an issue of this fork; the
   issue is the index of undone work. A plan is approved before its work starts, and each step ends in a checkpoint
   commit made after the full build and the full test run pass.
-- Cite this fork's issues as `tomlin256/Rectangle#N` and upstream's as `rxhanson/Rectangle#N`, in files and commit
+- Cite this fork's issues as `tomlin256/zectangle#N` and upstream's as `rxhanson/Rectangle#N`, in files and commit
   messages alike; new text never uses a bare `#N`. A commit that serves an issue names it in its subject:
-  `type(tomlin256/Rectangle#N): what changed`.
+  `type(tomlin256/zectangle#N): what changed`.
 - Every change comes with unit tests: XCTest in `RectangleTests/` for the app, `unittest` in `tools/tests/` for the
   tool.
 - Swift follows upstream: 4-space indent, and a new file opens with `/// <FileName>.swift` and a blank line, the

@@ -63,7 +63,7 @@ HELPER_BUILD = Path("build") / "mcp-release-macos-arm64"
 HELPER_NAME = "zectangle-mcp"
 HELPER_IN_APP = Path("Contents") / "Helpers" / HELPER_NAME
 DEFAULT_APPLICATIONS = Path("/Applications")
-FORK_REPO = "tomlin256/Rectangle"
+FORK_REPO = "tomlin256/zectangle"
 BUILD_BRANCH = "own-build"
 UPSTREAM_REF = "origin/main"
 PUBLISHED_REF = f"origin/{BUILD_BRANCH}"
@@ -99,10 +99,10 @@ cask "zectangle" do
   version "{version}"
   sha256 "{sha256}"
 
-  url "https://github.com/tomlin256/Rectangle/releases/download/v#{{version}}/Zectangle-#{{version}}.zip"
+  url "https://github.com/tomlin256/zectangle/releases/download/v#{{version}}/Zectangle-#{{version}}.zip"
   name "Zectangle"
   desc "Window manager with snap zones, forked from Rectangle"
-  homepage "https://github.com/tomlin256/Rectangle"
+  homepage "https://github.com/tomlin256/zectangle"
 
   depends_on arch: :arm64
   depends_on macos: :sonoma
@@ -120,7 +120,7 @@ cask "zectangle" do
 
   caveats <<~EOS
     Zectangle is a fork of Rectangle by Ryan Hanson, which is based on Spectacle.
-    It is not affiliated with or supported by either. Its windows still say Rectangle.
+    It is not affiliated with or supported by either.
 
     It is self-signed, not notarized, so macOS blocks its first open.
     To open it anyway, try to open it once, then allow it under Open Anyway in
@@ -156,7 +156,7 @@ CREDITS_HTML = """<!DOCTYPE html>
 <body style="font: 11px -apple-system; text-align: center">
 <p>Zectangle is a fork of <a href="https://github.com/rxhanson/Rectangle">Rectangle</a> by Ryan Hanson, which is
 based on Spectacle by Eric Czarny. It is not affiliated with or supported by either.</p>
-<p><a href="https://github.com/tomlin256/Rectangle">github.com/tomlin256/Rectangle</a></p>
+<p><a href="https://github.com/tomlin256/zectangle">github.com/tomlin256/zectangle</a></p>
 </body></html>
 """
 

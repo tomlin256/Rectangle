@@ -98,3 +98,6 @@ Made on 2026-12-22:
 
 **Step 3** landed. The icon is `Rectangle/AppIcon.icon`, one layer for each zone. Xcode makes the images for macOS 14
 and 15 from it as well, so upstream's `AppIcon.appiconset`, which the build does not use, is left as it is.
+
+**Step 4** landed. The repository is `tomlin256/zectangle`, with `own-build` as its default branch, and the v2.0.6.2
+download answers at its old address. The caveat about the app's windows went with the other names.

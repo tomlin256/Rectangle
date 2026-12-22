@@ -751,7 +751,7 @@ class ReleaseTest(ToolTestCase):
         calls = [line for line in self.commands() if line.startswith("gh ")]
         self.assertEqual(len(calls), 2)
         for call in calls:
-            self.assertIn(" -R tomlin256/Rectangle ", call)
+            self.assertIn(" -R tomlin256/zectangle ", call)
 
     def test_the_archive_is_audited_before_the_release_and_the_download_after_it(self):
         self.release()
@@ -889,7 +889,7 @@ class SyncTest(unittest.TestCase):
         self.commit(self.upstream, "new.txt", "new\n", "upstream: third")
         result = own_build.sync(self.env, self.repo)
         self.assertEqual(result, "merged 2 commit(s) of origin/main into own-build")
-        self.assertEqual(self.gh_log.read_text().strip(), "repo sync tomlin256/Rectangle --branch main")
+        self.assertEqual(self.gh_log.read_text().strip(), "repo sync tomlin256/zectangle --branch main")
         self.assertEqual((self.repo / "app.txt").read_text(), "line 1\nline 2 changed\nline 3\n")
         self.assertTrue((self.repo / "fork.txt").exists())
         parents = self.git(self.repo, "rev-list", "--parents", "-n", "1", "HEAD").split()

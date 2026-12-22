@@ -2,7 +2,7 @@
 
 Closes [tomlin256/zectangle#15](https://github.com/tomlin256/zectangle/issues/15).
 
-Status: approved 2026-12-22.
+Status: approved, implemented and installed 2026-12-22; the check by hand is open.
 
 ## Goal
 
@@ -74,3 +74,14 @@ Each step ends with the gate in `CLAUDE.md` passing, then a checkpoint commit an
   can never both match and Zones would not snap under the new default. It is unset unless someone set it by hand.
 - Assumption: no app gives Shift a meaning during a title-bar drag; the same key has been in use for the opposite
   action.
+
+## Outcome
+
+- Steps 1 and 2 are on `own-build`. The gate passed at each: 1216 app tests at the last (3 skipped), the tool's 72,
+  the helper's package and the signed Release build.
+- Added in step 2: the Auto-Zones footer said that every drag toward a learned position is offered it. It now says
+  this of the Rectangle mode, since in the Zones mode a drag either has a zone or drops free.
+- Step 3: installed and running, signed with `Zectangle`, with the Accessibility grant in effect. It was first
+  installed signed with another certificate, which macOS refused the grant; `install` copies the app that `build`
+  made last and does not sign it again, so `RECTANGLE_SIGN_IDENTITY` has to be right at `build`.
+- Open: the check by hand of step 3, and then the issue's closing comment.

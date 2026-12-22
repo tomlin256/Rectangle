@@ -3,6 +3,8 @@
 Closes [tomlin256/Rectangle#11](https://github.com/tomlin256/Rectangle/issues/11).
 
 Status: approved 2026-12-21; implemented and installed 2026-12-21; checked by hand 2026-12-22; closed.
+The default is reversed by [zone-snap-key.md](zone-snap-key.md); what this plan describes is its "Drops without
+snapping" choice.
 
 ## Goal
 

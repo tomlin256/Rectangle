@@ -1,0 +1,88 @@
+# Distribute the own build through Homebrew, as Zectangle
+
+Closes [tomlin256/Rectangle#12](https://github.com/tomlin256/Rectangle/issues/12).
+
+Status: proposed 2026-12-22; the build work waits for approval.
+
+**Goal:** `brew install --cask tomlin256/tap/zectangle` installs this fork under its own name, `brew upgrade`
+updates it, and one local command publishes a release.
+
+## What I found
+
+- **An Apple Development signature would publish an email address.** The certificate's name contains its owner's
+  Apple ID, and every copy of the app would carry it.
+- Ad hoc signing (Brew Manager's way) would lose the Accessibility grant and need a new Gatekeeper approval at each
+  upgrade.
+- A self-signed certificate gives a stable signature with no email (probed). Homebrew 7 carries your "Open Anyway"
+  approval to an upgrade when the signature's requirement still matches (read in its source).
+- With such a certificate, the hardened runtime refuses embedded frameworks such as Sparkle unless the app has the
+  `disable-library-validation` entitlement (probed both ways).
+- **Zectangle looks free:** no Homebrew cask, no app in a web search, and one unrelated 0-star GitHub repo called
+  "Zectangles". This is not a trademark search.
+
+## Design
+
+- **Name: Zectangle.** Z for zones, short, and still close to its origin. "Auto-Rectangle" reads as an edition of
+  Rectangle and is already the name of the learning feature.
+- **Take the identity now, the look later.** The app name, cask name and bundle identifier
+  (`io.github.tomlin256.zectangle`) change before the first release, because changing the identifier later would
+  cost every user their settings and grant. The icon, the "Rectangle" wording inside the app and its translations,
+  and the repo name wait for the rebrand.
+- **How:** `own_build.py` stamps the name, identifier and version into the built app before signing, so upstream's
+  project file is untouched and merges stay easy.
+- **Acknowledgement:** the About panel, release notes, cask caveats and tap README say "A fork of Rectangle by Ryan
+  Hanson, based on Spectacle; not affiliated with or supported by either", and the app carries Rectangle's,
+  Sparkle's and MASShortcut's licences.
+- **Signing (decided):** a 10-year self-signed certificate named "Zectangle", for local installs and releases
+  alike. The key stays in your keychain.
+- **Version:** upstream's plus a counter, `2.0.6.1`, tagged `v2.0.6.1` on `own-build`. `CFBundleVersion` stays
+  upstream's, because the app reads it.
+- **Release:** `own_build.py release` runs on this Mac, so the key never goes to GitHub. The cask downloads a zip
+  from this fork's GitHub Release; arm64, macOS 14 or later.
+
+## Steps
+
+Each code step ends with the full gate, a checkpoint commit and a push.
+
+1. **Issue and plan doc.** Raise "Distribute the own build through a Homebrew cask, as Zectangle" (`enhancement`,
+   `build`; no milestone fits), set it In progress, and add `docs/plans/homebrew-cask.md`, linked both ways. Raise
+   a second issue for the full rebrand (`enhancement`, `app`), left in Backlog. Done when all are public and pass
+   the leak audit.
+2. **Identity and signing.** You approve the new certificate and back up its key. `build` makes a signed
+   `Zectangle.app` with the entitlement, licences and credits, and gives it its own URL scheme, `zectangle://`, so
+   it does not take over Rectangle's links. Tests: stamped values, licences and entitlement present, untrusted
+   identity accepted, missing or expired one refused.
+3. **Move this Mac over.** `install` copies your Rectangle settings and learned Auto-Rectangle data to the new
+   identifier once, leaves the originals, and retires `Rectangle.app`. Tests: settings copied, a second run
+   overwrites nothing, a failed copy leaves the old app in place. Done when your settings are intact and a rebuild
+   keeps the grant.
+4. **`release` command.** It refuses a dirty or unpushed `own-build`, an existing tag, an ad hoc identity, or a
+   certificate name containing `@`. It then builds, zips, creates the GitHub Release and writes the cask using the
+   checksum of the downloaded zip. Tests: each refusal, exact cask text, and nothing published after a failure,
+   using a fake `gh` and real git and `codesign`.
+5. **Tap publishing.** `release` runs `brew style` and `brew audit --cask --strict --online`, then commits the cask
+   to `homebrew-tap`. Add a README section there. Tests: only our cask file changes, a rerun changes nothing, and a
+   failed audit pushes nothing.
+6. **First releases.** Publish `2.0.6.1`, replace your installed copy through Homebrew, then publish `2.0.6.2` and
+   upgrade. Done when the upgrade needs no new approval or grant and the tap's CI passes.
+7. **Docs and close.** Update `CLAUDE.md`, which now says this fork "never publishes a build, a release" and names
+   the old identifier, record the outcome, and close the issue.
+
+## Self-review
+
+- **Not yet measured:** macOS keeping the grant, and Homebrew carrying the approval, for a self-signed app. Step 3
+  tests the first before anything is published; step 6 tests the second.
+- **Cost to you:** one new Accessibility grant, and turning on launch at login again if you use it.
+- **Mixed naming until the rebrand:** macOS lists "Zectangle" while the app's own windows still say "Rectangle".
+  The caveats say so.
+- **Running it beside Rectangle:** both can be installed, but they would compete for shortcuts and snapping. The
+  caveats say to run one.
+- **Losing the key** means a new approval and grant for every user, hence the backup.
+- **The entitlement** lets the app load libraries signed by others, which weakens an app that holds Accessibility.
+  Only notarized signing avoids it.
+- **`gh` can target upstream from a fork**, so every call names `tomlin256/Rectangle`; a test checks this.
+- **Code that names the old identifier or URL scheme** may need small edits; step 2 checks each use.
+
+## Outcome
+
+Filled in as the steps land.

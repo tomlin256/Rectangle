@@ -57,6 +57,12 @@ final class SnapPeekSettingsModel {
     /// The id of the active snap mode, kept current as the settings change.
     private(set) var activeModeId: String
 
+    /// Whether the mode that runs for `activeModeId` snaps from the areas along the screen's edges. True for
+    /// an id no registered mode has, for which the Rectangle mode runs.
+    var usesSnapAreas: Bool {
+        (SnapModes.mode(withId: activeModeId) ?? SnapModes.rectangle) is SnapModeUsingSnapAreas
+    }
+
     /// The offered modifier sets, followed by the stored one when it is none of them.
     var modifierOptions: [ModifierOption] {
         var options = Self.offeredModifiers.map { ModifierOption(id: Int($0.rawValue), name: Self.name(of: $0)) }

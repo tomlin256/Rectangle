@@ -878,6 +878,43 @@ final class ZoneSnapModeTests: XCTestCase {
         XCTAssertTrue(SnapModes.active === ZoneSnapMode.shared)
     }
 
+    /// The Snap Areas pane hides these settings in Zone mode, so none of them may change a target.
+    func testSnapAreaSettingsLeaveTheZoneTargetsAlone() {
+        let saved = (Defaults.snapBeforeReachingEdges.value, Defaults.cornerSnapAreaBelowMenuBar.enabled,
+                     Defaults.cornerSnapAreaSize.value, Defaults.landscapeSnapAreas.typedValue,
+                     Defaults.portraitSnapAreas.typedValue)
+        defer {
+            Defaults.snapBeforeReachingEdges.value = saved.0
+            Defaults.cornerSnapAreaBelowMenuBar.enabled = saved.1
+            Defaults.cornerSnapAreaSize.value = saved.2
+            Defaults.landscapeSnapAreas.typedValue = saved.3
+            Defaults.portraitSnapAreas.typedValue = saved.4
+        }
+        let mode = mode()
+        // Corners, edges, just inside the edges, below the menu bar, and the middle, on both displays.
+        let points = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 899), CGPoint(x: 15, y: 860), CGPoint(x: 720, y: 899),
+                      CGPoint(x: 100, y: 780), CGPoint(x: 700, y: 400), CGPoint(x: 1439, y: 450),
+                      CGPoint(x: 1445, y: 5), CGPoint(x: 2439, y: 899), CGPoint(x: 1900, y: 450)]
+        func targets() -> [SnapTarget?] { points.map { mode.target(at: $0, drag: drag, prior: nil) } }
+
+        Defaults.snapBeforeReachingEdges.value = 0
+        Defaults.cornerSnapAreaBelowMenuBar.enabled = true
+        Defaults.cornerSnapAreaSize.value = 20
+        let before = targets()
+        XCTAssertFalse(before.contains(nil), "every point is over a zone")
+
+        Defaults.snapBeforeReachingEdges.value = 20
+        XCTAssertEqual(targets(), before)
+        Defaults.cornerSnapAreaBelowMenuBar.enabled = false
+        XCTAssertEqual(targets(), before)
+        Defaults.cornerSnapAreaSize.value = 200
+        XCTAssertEqual(targets(), before)
+        Defaults.landscapeSnapAreas.typedValue = [.t: SnapAreaConfig(action: .leftHalf)]
+        XCTAssertEqual(targets(), before)
+        Defaults.portraitSnapAreas.typedValue = [.t: SnapAreaConfig(action: .leftHalf)]
+        XCTAssertEqual(targets(), before)
+    }
+
     func testTargetIsZoneUnderCursor() throws {
         let mode = mode()
         // The standard layout: two columns.

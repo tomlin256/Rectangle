@@ -896,6 +896,21 @@ final class SnapPeekSettingsModelTests: XCTestCase {
         XCTAssertEqual(ZoneSnapMode.storedModifiers, [])
     }
 
+    func testSnapAreaSettingsAreShownForTheModeThatUsesThem() {
+        let center = NotificationCenter()
+        let model = SnapPeekSettingsModel(center: center)
+        XCTAssertTrue(model.usesSnapAreas, "the Rectangle mode, when none is set")
+
+        Defaults.snapMode.value = "zones"
+        center.post(name: UserDefaults.didChangeNotification, object: nil)
+        XCTAssertFalse(model.usesSnapAreas, "follows the picker")
+        XCTAssertFalse(SnapPeekSettingsModel(center: center).usesSnapAreas, "read when the pane opens")
+
+        Defaults.snapMode.value = "from-another-build"
+        center.post(name: .configImported, object: nil)
+        XCTAssertTrue(model.usesSnapAreas, "the Rectangle mode runs for an id this build does not have")
+    }
+
     func testActiveModeFollowsTheSetting() {
         let center = NotificationCenter()
         let model = SnapPeekSettingsModel(center: center)

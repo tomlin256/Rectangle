@@ -1,6 +1,6 @@
 # App Intents: control Zectangle from Siri, Shortcuts and Spotlight
 
-Closes [tomlin256/zectangle#18](https://github.com/tomlin256/zectangle/issues/18). Status: awaiting approval.
+Closes [tomlin256/zectangle#18](https://github.com/tomlin256/zectangle/issues/18). Status: stopped after step 1, which rules this design out for a self-signed release; a new design awaits a decision.
 
 **Goal:** by voice, move a named app's window to a position and undo it, using the code the MCP server already uses.
 
@@ -30,6 +30,24 @@ Steps 2 to 4 each end with the full gate (its three commands run at the same tim
 3. **Intents and pickers.** Tests with the stand-in environment: a named app, no app, app with no window, unknown or deleted position, display given with a position, switch off, no Accessibility permission, window that refuses the size, undo with nothing to undo, each picker's list.
 4. **Packaging.** `own_build.py` stops if the intents' metadata is missing from the app or shows "Rectangle" as its name. Tests in `tools/tests/` cover both, and type names that may keep it.
 5. **Try it for real.** Install; by voice, move an app's window that is not in front, then undo; run each intent in Shortcuts. Write `docs/siri.md`, update `CLAUDE.md`, record the outcome, close the issue.
+
+## Outcome of step 1
+
+Tried on macOS 27.3.1 with a small app that has Move Window and Undo Last Move, renamed after its build.
+
+| Question | Result |
+|---|---|
+| Listed in Shortcuts | Yes. Both actions show when searching for the new name; the rename after the build does no harm. |
+| Usable in Shortcuts | **No**, when signed with the `Zectangle` certificate. The app picker stays empty. |
+| Run by name, built-in phrase, free speech, focused window | Not tried, since the app cannot be reached. |
+
+**Cause:** `linkd`, which connects Siri and Shortcuts to an app, refuses an app whose signature has no Apple team
+identifier: "Unable to get teamId", then "Rejecting invalid client due to requiresValidatedBundle". A copy that
+differs in name, identifier and signature, signed with an Apple development certificate, was accepted at once and its
+query ran. A self-signed certificate cannot carry a team identifier.
+
+Also learned from Apple's documentation: an app with any `@AppIntent(.tool)` intent loses its built-in phrases in
+Siri, and `.tool` is a developer preview for development-signed builds and internal TestFlight testers.
 
 ## Self-review
 

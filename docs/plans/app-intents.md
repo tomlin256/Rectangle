@@ -1,6 +1,6 @@
 # App Intents: control Zectangle from Siri, Shortcuts and Spotlight
 
-Closes [tomlin256/zectangle#18](https://github.com/tomlin256/zectangle/issues/18). Status: stopped after step 1, which rules this design out for a self-signed release; a new design awaits a decision.
+Closes [tomlin256/zectangle#18](https://github.com/tomlin256/zectangle/issues/18). Status: closed as not planned on 2026-12-23. Step 1 ruled this design out for a self-signed release, and a shortcut started by name was judged not worth building.
 
 **Goal:** by voice, move a named app's window to a position and undo it, using the code the MCP server already uses.
 
